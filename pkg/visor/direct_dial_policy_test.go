@@ -11,12 +11,12 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy"
 )
 
-// A visor-wide preset:adaptive must leave the visor's own direct and relay
+// A visor-wide striping preset must leave the visor's own direct and relay
 // dials alone and still steer a named app off the direct path.
-func TestDirectDialPolicyCheckAdaptiveVisorWide(t *testing.T) {
-	pe, err := loadPolicyEngine("preset:adaptive", nil, t.Logf)
+func TestDirectDialPolicyCheckVisorWide(t *testing.T) {
+	pe, err := loadPolicyEngine("preset:rotating-bw", nil, t.Logf)
 	if err != nil {
-		t.Fatalf("load preset:adaptive: %v", err)
+		t.Fatalf("load preset:rotating-bw: %v", err)
 	}
 	check := directDialPolicyCheck(policy.NewHook(pe.engine), func(cipher.PubKey) bool { return false })
 	peer, _ := cipher.GenerateKeyPair()
@@ -35,11 +35,24 @@ func TestDirectDialPolicyCheckAdaptiveVisorWide(t *testing.T) {
 	}
 }
 
-// A same-LAN destination keeps its direct transport even for a named app.
-func TestDirectDialPolicyCheckSameLANPassthrough(t *testing.T) {
+// The adaptive preset carries a tunnel over one leg, so an app may use a direct transport.
+func TestDirectDialPolicyCheckAdaptiveAllowsDirect(t *testing.T) {
 	pe, err := loadPolicyEngine("preset:adaptive", nil, t.Logf)
 	if err != nil {
 		t.Fatalf("load preset:adaptive: %v", err)
+	}
+	check := directDialPolicyCheck(policy.NewHook(pe.engine), func(cipher.PubKey) bool { return false })
+	peer, _ := cipher.GenerateKeyPair()
+	if err := check(peer, "stcpr", "skysocks-client", false); err != nil {
+		t.Errorf("app direct dial refused: %v", err)
+	}
+}
+
+// A same-LAN destination keeps its direct transport even for a named app.
+func TestDirectDialPolicyCheckSameLANPassthrough(t *testing.T) {
+	pe, err := loadPolicyEngine("preset:rotating-bw", nil, t.Logf)
+	if err != nil {
+		t.Fatalf("load preset:rotating-bw: %v", err)
 	}
 	check := directDialPolicyCheck(policy.NewHook(pe.engine), func(cipher.PubKey) bool { return true })
 	peer, _ := cipher.GenerateKeyPair()

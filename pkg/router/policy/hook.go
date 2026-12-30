@@ -158,6 +158,7 @@ func (h *Hook) BeforeDial(ctx context.Context, info router.DialInfo) (router.Dia
 		ReverseMinHops:          spec.ReverseMinHops,
 		Fallback:                spec.Fallback,
 		RotationIntervalSeconds: spec.RotationIntervalSeconds,
+		SessionShape:            spec.SessionShape,
 		AvoidDirect:             avoidDirect,
 	}
 	// A bad distribution descriptor keeps the rest of the adjustment.

@@ -1,7 +1,7 @@
 // Package presets pkg/router/policy/wasm/presets/presets.go c2-net-routing
 //
-// One embedded bundle.wasm carries all presets and dispatches by name. manifest.json lists
-// the names, so add a preset in the bundle main.go, rebuild and list it.
+// The compiled-in presets of pkg/router/policy/preset by name. manifest.json lists them, so a
+// new preset needs a line there.
 package presets
 
 import (
@@ -9,9 +9,6 @@ import (
 	"encoding/json"
 	"slices"
 )
-
-//go:embed bundle.wasm
-var bundleWASM []byte
 
 //go:embed manifest.json
 var manifestJSON []byte
@@ -24,10 +21,7 @@ func loadManifest() map[string]string {
 	return m
 }
 
-// Bundle returns the embedded module. Select a preset with policywasm.WithPreset(name).
-func Bundle() []byte { return bundleWASM }
-
-// Has reports whether name is a known WASM preset (manifest membership).
+// Has reports whether name is a compiled-in preset (manifest membership).
 func Has(name string) bool {
 	_, ok := descriptions[name]
 	return ok

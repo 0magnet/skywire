@@ -352,6 +352,7 @@ func parseRouteSpec(v starlark.Value) (RouteSpec, error) {
 	out.Fallback = readStrField(s, "fallback")
 	out.Distribution = readStrField(s, "distribution")
 	out.RotationIntervalSeconds = readIntField(s, "rotation_interval_seconds")
+	out.SessionShape = readStrField(s, "session_shape")
 	return out, nil
 }
 

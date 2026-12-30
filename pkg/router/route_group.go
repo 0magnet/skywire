@@ -295,6 +295,13 @@ type RouteGroup struct {
 	// standbyNewLegs makes new aux legs start in warm standby, so rotation promotes them one at
 	// a time. Set when SetRotation wires a promoting engine.
 	standbyNewLegs bool
+	// sessionShape is the routing policy's shape for this tunnel's session, "" for none. Guarded
+	// by mu.
+	sessionShape string
+	// topUpWait and topUpAt back off the self-heal top-up while no path is found. Only the
+	// leg-liveness loop and the heal it starts use them, under mu.
+	topUpWait time.Duration
+	topUpAt   time.Time
 
 	// selfHealAdd dials replacements for dead legs up to selfHealTarget without blocking
 	// traffic. healInFlight stops overlapping heals.

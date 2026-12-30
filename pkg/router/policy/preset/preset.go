@@ -1,7 +1,7 @@
 // Package preset pkg/router/policy/preset/preset.go c2-net-routing
 //
-// The one source of the built-in presets' logic, in pure Go so TinyGo can use it. The wasm
-// bundle wraps it, and parity_test.go checks they agree.
+// The one source of the built-in presets' logic, in pure Go and used by every build.
+// Package wasm/presets makes them a policy.Engine.
 package preset
 
 import "strings"
@@ -62,6 +62,9 @@ type Spec struct {
 	Fallback                string
 	Distribution            string
 	RotationIntervalSeconds int
+	// SessionShape is k tunnels of n legs ("4x2") for an app with a tunnel pool. One leg per
+	// tunnel carries and the others are warm spares.
+	SessionShape string
 }
 
 // RotationAction mirrors policy.RotationAction, at most one change per tick. Zero is no-op.
@@ -75,8 +78,7 @@ type RotationAction struct {
 	AddForwardLeg bool
 }
 
-// Decide dispatches to the named preset. Unknown or empty falls back to app-mux, as in the
-// wasm bundle.
+// Decide dispatches to the named preset. Unknown or empty falls back to app-mux.
 func Decide(name string, ctx Context, cands []Candidate) Spec {
 	switch name {
 	case "rotating-bw":
@@ -206,8 +208,12 @@ func decideCoupled(ctx Context) Spec {
 	return Spec{}
 }
 
-// decideAdaptive is the opt-in preset for every app but chat. Legs are set up full-duplex so
-// they enter tps[], and asymmetry is applied at send time.
+// adaptiveSessionShape is four tunnels, each with one carrying leg and one warm spare.
+// Striping one stream over two legs halved its speed in the 2026-12-30 comparison.
+const adaptiveSessionShape = "4x2"
+
+// decideAdaptive keeps one leg carrying and one warm spare for every app but chat. An app
+// with a tunnel pool gets adaptiveSessionShape instead.
 func decideAdaptive(ctx Context, cands []Candidate) Spec {
 	// Apply adaptive width overrides from cli_overrides before sizing.
 	ApplyOverrideTunables(ctx.CLIOverrides)
@@ -216,12 +222,15 @@ func decideAdaptive(ctx Context, cands []Candidate) Spec {
 		// Latency-sensitive chat: single lean route, lowest mux.
 		return Spec{Mux: 1}
 	}
+	if ctx.DirectDial {
+		// A direct transport exists, and one leg over it beats a route group.
+		return Spec{}
+	}
 	spec := Spec{
 		// Symmetric Mux makes every leg full-duplex.
 		Mux:                     AdaptRevActive() + AdaptStandbyMax(),
 		RotationIntervalSeconds: 20,
-		// Weight by measured throughput with a cold-leg floor, so a slow leg cannot stall reorder.
-		Distribution: "capacity",
+		SessionShape:            adaptiveSessionShape,
 	}
 	if anyKnownTransportKind(cands) {
 		spec.Chosen = mostTransportDiverse(cands)
@@ -400,7 +409,7 @@ func decideTimeOfDay(ctx Context) Spec {
 }
 
 // hourOfDayUTC returns the UTC hour (0-23) of a unix-nanosecond timestamp using
-// only integer arithmetic (avoids a "time" import in the wasm guest).
+// only integer arithmetic.
 func hourOfDayUTC(unixNano int64) int {
 	if unixNano <= 0 {
 		return 0

@@ -47,6 +47,7 @@ func shapeEmuRig(t *testing.T, actives, standby int) []*emuRig {
 		r := newEmuRig(t, emuOpts{
 			Legs:      []emuLegSpec{symmetric(fmt.Sprintf("shape%d-2MBs-%v", i, rtt), 2*emuMB, rtt, 2*emuMB)},
 			LegRehome: true,
+			LegState:  true,
 			SrcPort:   routing.Port(1 + 2*i), DstPort: routing.Port(2 + 2*i),
 			RidBase: 100 * i, Shared: shared,
 		})

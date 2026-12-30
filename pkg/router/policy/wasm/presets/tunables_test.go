@@ -1,9 +1,7 @@
-//go:build !tinygo
-
 package presets
 
-// tunables_wire_test.go checks host adaptive widths reach the wazero guest (#4325). Each
-// test restores the globals, which parity tests assume.
+// tunables_test.go checks the adaptive widths set at runtime reach the preset (#4325). Each
+// test restores the globals.
 
 import (
 	"context"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/skycoin/skywire/pkg/router/policy"
 	"github.com/skycoin/skywire/pkg/router/policy/preset"
-	policywasm "github.com/skycoin/skywire/pkg/router/policy/wasm"
 )
 
 // restoreTunables snapshots the three tunables and returns a cleanup that puts
@@ -26,17 +23,17 @@ func restoreTunables() func() {
 	}
 }
 
-func newAdaptiveLoader(t *testing.T) *policywasm.Loader {
+func newAdaptiveLoader(t *testing.T) *Engine {
 	t.Helper()
-	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(), policywasm.WithPreset("adaptive"))
+	l, err := NewEngine("adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
 	return l
 }
 
-// TestTunables_WireReachesGuest_Decide checks the guest's Mux follows the host setters.
-func TestTunables_WireReachesGuest_Decide(t *testing.T) {
+// TestTunables_SettersSizeDecide checks the Mux follows the host setters.
+func TestTunables_SettersSizeDecide(t *testing.T) {
 	defer restoreTunables()()
 
 	l := newAdaptiveLoader(t)
@@ -44,14 +41,14 @@ func TestTunables_WireReachesGuest_Decide(t *testing.T) {
 
 	rctx := policy.RoutingContext{App: "skysocks-client"}
 
-	// Default: 1 (rev) + 512 (standby) = 513.
+	// Default: 1 (rev) + 1 (standby) = 2.
 	if got, err := l.Decide(context.Background(), rctx, nil); err != nil {
 		t.Fatalf("Decide (default): %v", err)
 	} else if got.Mux != preset.AdaptRevActive()+preset.AdaptStandbyMax() {
 		t.Fatalf("default Mux=%d want %d", got.Mux, preset.AdaptRevActive()+preset.AdaptStandbyMax())
 	}
 
-	// Retune via the RPC setters (the mux-control path). The guest must see them.
+	// Retune via the RPC setters (the mux-control path). The preset must see them.
 	preset.SetAdaptStandbyMax(10)
 	preset.SetAdaptRevActive(3)
 	got, err := l.Decide(context.Background(), rctx, nil)
@@ -59,13 +56,13 @@ func TestTunables_WireReachesGuest_Decide(t *testing.T) {
 		t.Fatalf("Decide (retuned): %v", err)
 	}
 	if want := 3 + 10; got.Mux != want {
-		t.Fatalf("retuned Mux=%d want %d — the wired-in widths did not reach the wasm guest", got.Mux, want)
+		t.Fatalf("retuned Mux=%d want %d — the wired-in widths did not reach the preset", got.Mux, want)
 	}
 }
 
-// TestTunables_ConfigOverridesReachGuest_Decide checks cli_overrides widths size the mux in
-// the guest.
-func TestTunables_ConfigOverridesReachGuest_Decide(t *testing.T) {
+// TestTunables_ConfigOverridesSizeDecide checks cli_overrides widths size the
+// mux.
+func TestTunables_ConfigOverridesSizeDecide(t *testing.T) {
 	defer restoreTunables()()
 
 	l := newAdaptiveLoader(t)
@@ -80,13 +77,13 @@ func TestTunables_ConfigOverridesReachGuest_Decide(t *testing.T) {
 		t.Fatalf("Decide: %v", err)
 	}
 	if want := 4 + 20; got.Mux != want {
-		t.Fatalf("cli_overrides Mux=%d want %d — per-policy tunables did not reach the wasm guest", got.Mux, want)
+		t.Fatalf("cli_overrides Mux=%d want %d — per-policy tunables did not reach the preset", got.Mux, want)
 	}
 }
 
-// TestTunables_CapReachesGuest_Tick checks a host cap of 1 suppresses the guest's grow under
+// TestTunables_CapLimitsTick checks a host cap of 1 suppresses the grow under
 // saturation.
-func TestTunables_CapReachesGuest_Tick(t *testing.T) {
+func TestTunables_CapLimitsTick(t *testing.T) {
 	defer restoreTunables()()
 
 	// One leg with climbing RecvBytes reads as saturated, so rule (4) grows below adaptCap.
@@ -118,9 +115,9 @@ func TestTunables_CapReachesGuest_Tick(t *testing.T) {
 	}
 
 	if !grewAtCap(8) {
-		t.Fatal("expected the guest tick to grow the active set (AddLeg) under sustained saturation at cap=8")
+		t.Fatal("expected the tick to grow the active set (AddLeg) under sustained saturation at cap=8")
 	}
 	if grewAtCap(1) {
-		t.Fatal("cap=1 must suppress the guest tick's active-width grow — the cap did not reach the wasm guest")
+		t.Fatal("cap=1 must suppress the tick's active-width grow — the cap did not reach the preset")
 	}
 }

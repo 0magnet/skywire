@@ -214,7 +214,7 @@ func init() {
 	skyenvArrayVar(genConfigCmd.Flags(), &transportSetupPKs, "tpsetup", "${TPSETUPPKS[@]}", msg)
 	gHiddenFlags = append(gHiddenFlags, "tpsetup")
 	skyenvBoolVar(genConfigCmd.Flags(), &cascadeRouteSetup, "cascade", "${CASCADE:-false}", "opt into source-driven cascade route setup (default: legacy setup-node path)")
-	skyenvStringVar(genConfigCmd.Flags(), &policyPerDial, "policy", "${POLICYPERDIAL}", "per-dial routing policy: preset:<name> (e.g. preset:adaptive), @/path/policy.star, @/path/policy.wasm, inline Starlark, or empty for built-in defaults")
+	skyenvStringVar(genConfigCmd.Flags(), &policyPerDial, "policy", "${POLICYPERDIAL}", "per-dial routing policy: preset:<name>, none, @/path/policy.star, @/path/policy.wasm or inline Starlark. Unset is preset:adaptive")
 	gHiddenFlags = append(gHiddenFlags, "policy")
 	genConfigCmd.Flags().BoolVar(&snConfig, "sn", false, "generate config for route setup node")
 	gHiddenFlags = append(gHiddenFlags, "sn")
@@ -1459,6 +1459,10 @@ func minHopsValue() uint16 {
 	return uint16(genMinHops) //nolint:gosec
 }
 
+// policyPerDialDefault is the routing policy when POLICYPERDIAL is not set. An explicit value,
+// "none" included, wins.
+const policyPerDialDefault = "preset:adaptive"
+
 // configureRouting sets up routing configuration on conf, preserving MinHops
 // from a previous config if regenerating.
 func configureRouting() {
@@ -1469,9 +1473,7 @@ func configureRouting() {
 		MinHops:            minHopsValue(),
 		CalculateRoutes:    enableCalculateRoutes,
 		MuxFEC:             enableMuxFEC,
-		// Default routing policy is "none" (one route, no mux) because the adaptive preset is not
-		// yet reliable under load. An explicit skywire.conf value wins.
-		PolicyPerDial: "none",
+		PolicyPerDial:      policyPerDialDefault,
 		// Cascade route setup is opt-in (--cascade) on native builds until enough of the network
 		// runs its handler (#3843). It is on by default under js.
 		EnableCascadeRouteSetup: cascadeRouteSetup,
@@ -1479,10 +1481,6 @@ func configureRouting() {
 
 	if policyPerDial != "" {
 		conf.Routing.PolicyPerDial = policyPerDial
-	} else {
-		// With no explicit policy use "none", since the adaptive preset is still unsteady under
-		// load.
-		conf.Routing.PolicyPerDial = "none"
 	}
 
 	if oldConfCache != nil && oldConfCache.Routing != nil {

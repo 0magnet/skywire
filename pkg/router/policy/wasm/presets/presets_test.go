@@ -1,5 +1,3 @@
-//go:build !tinygo
-
 package presets
 
 import (
@@ -8,7 +6,6 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/router/policy"
-	policywasm "github.com/skycoin/skywire/pkg/router/policy/wasm"
 )
 
 func TestNames(t *testing.T) {
@@ -34,12 +31,6 @@ func TestHas(t *testing.T) {
 	}
 	if Has("does-not-exist") {
 		t.Error("Has(does-not-exist) = true, want false")
-	}
-}
-
-func TestBundle(t *testing.T) {
-	if len(Bundle()) == 0 {
-		t.Error("Bundle(): empty bytes")
 	}
 }
 
@@ -69,8 +60,7 @@ func TestDescribe(t *testing.T) {
 
 // TestAppMuxDecides checks the bundle's app-mux gives mux=4 and min_hops=2 to vpn-client.
 func TestAppMuxDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("app-mux", Bundle(),
-		policywasm.WithPreset("app-mux"))
+	l, err := NewEngine("app-mux")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -92,8 +82,7 @@ func TestAppMuxDecides(t *testing.T) {
 // TestRotatingBWDecides checks name dispatch gives skysocks-client the mux=4 multi-hop
 // rotation spec.
 func TestRotatingBWDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
-		policywasm.WithPreset("rotating-bw"))
+	l, err := NewEngine("rotating-bw")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -125,8 +114,7 @@ func TestRotatingBWDecides(t *testing.T) {
 // TestRotatingBWAppliesToCustomSession checks a custom-named session also gets the rotation
 // spec.
 func TestRotatingBWAppliesToCustomSession(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
-		policywasm.WithPreset("rotating-bw"))
+	l, err := NewEngine("rotating-bw")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -151,8 +139,7 @@ func TestRotatingBWAppliesToCustomSession(t *testing.T) {
 // TestRotatingBWRotatesWarmSwap checks rotation promotes the spare and demotes the oldest,
 // dropping nothing.
 func TestRotatingBWRotatesWarmSwap(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
-		policywasm.WithPreset("rotating-bw"))
+	l, err := NewEngine("rotating-bw")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -188,8 +175,7 @@ func TestRotatingBWRotatesWarmSwap(t *testing.T) {
 // TestRotatingBWParksWebRTC checks a fragile webrtc leg is parked, not dropped, and the
 // reliable one stays active.
 func TestRotatingBWParksWebRTC(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("rotating-bw", Bundle(),
-		policywasm.WithPreset("rotating-bw"))
+	l, err := NewEngine("rotating-bw")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -223,8 +209,7 @@ func TestRotatingBWParksWebRTC(t *testing.T) {
 // TestLatencyAdaptiveDecides checks forward_mux=1, reverse_mux=4 and reverse_min_hops=2,
 // re-evaluated every 30s.
 func TestLatencyAdaptiveDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
-		policywasm.WithPreset("latency-adaptive"))
+	l, err := NewEngine("latency-adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -249,8 +234,7 @@ func TestLatencyAdaptiveDecides(t *testing.T) {
 
 // TestElasticMuxDecides checks the seed spec mux=2, min_hops=2, every 20s.
 func TestElasticMuxDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("elastic-mux", Bundle(),
-		policywasm.WithPreset("elastic-mux"))
+	l, err := NewEngine("elastic-mux")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -274,8 +258,7 @@ func TestElasticMuxDecides(t *testing.T) {
 
 // TestProbeAndPruneDecides checks the spec mux=3, min_hops=2, every 30s.
 func TestProbeAndPruneDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("probe-and-prune", Bundle(),
-		policywasm.WithPreset("probe-and-prune"))
+	l, err := NewEngine("probe-and-prune")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -299,8 +282,7 @@ func TestProbeAndPruneDecides(t *testing.T) {
 
 // TestAdaptiveDecides checks name dispatch selects the adaptive spec.
 func TestAdaptiveDecides(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(),
-		policywasm.WithPreset("adaptive"))
+	l, err := NewEngine("adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -311,10 +293,12 @@ func TestAdaptiveDecides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	// Mux is 2 active plus 512 standby, full-duplex. Keep these literals in sync with
-	// preset/tick.go.
-	if spec.Mux != 514 {
-		t.Errorf("Mux = %d, want 514 (2 active + 512 warm standby, full-duplex)", spec.Mux)
+	// One active leg and one warm spare. Keep the literal in sync with preset/tick.go.
+	if spec.Mux != 2 {
+		t.Errorf("Mux = %d, want 2 (one active leg and one warm spare)", spec.Mux)
+	}
+	if spec.SessionShape != "4x2" {
+		t.Errorf("SessionShape = %q, want 4x2", spec.SessionShape)
 	}
 	if spec.ForwardMux != 0 {
 		t.Errorf("ForwardMux = %d, want 0 (symmetric Mux drives adaptive)", spec.ForwardMux)
@@ -334,8 +318,7 @@ func TestAdaptiveDecides(t *testing.T) {
 // TestAdaptiveParksToSingleActiveLeg checks through wasm that surplus legs are parked,
 // newest first and never leg 0, down to two.
 func TestAdaptiveParksToSingleActiveLeg(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(),
-		policywasm.WithPreset("adaptive"))
+	l, err := NewEngine("adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -383,8 +366,7 @@ func TestAdaptiveParksToSingleActiveLeg(t *testing.T) {
 // TestLatencyAdaptiveTrimsReserveToStandby checks 5 active legs trim to 4 by parking the
 // oldest.
 func TestLatencyAdaptiveTrimsReserveToStandby(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
-		policywasm.WithPreset("latency-adaptive"))
+	l, err := NewEngine("latency-adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -418,8 +400,7 @@ func TestLatencyAdaptiveTrimsReserveToStandby(t *testing.T) {
 // TestLatencyAdaptiveEvictsByHotSwap checks an outlier is demoted and the spare promoted in
 // one action, with no drop or add.
 func TestLatencyAdaptiveEvictsByHotSwap(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("latency-adaptive", Bundle(),
-		policywasm.WithPreset("latency-adaptive"))
+	l, err := NewEngine("latency-adaptive")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -459,7 +440,7 @@ func TestLatencyAdaptiveEvictsByHotSwap(t *testing.T) {
 // TestGeoAvoidHonorsConstraint: with avoid_geo=US, the chosen route must not
 // transit a US hop even though the US candidate is the fastest.
 func TestGeoAvoidHonorsConstraint(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("geo-avoid", Bundle(), policywasm.WithPreset("geo-avoid"))
+	l, err := NewEngine("geo-avoid")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -488,7 +469,7 @@ func TestGeoAvoidHonorsConstraint(t *testing.T) {
 // TestTransportDiverseHonorsConstraint: the chosen route spans the most distinct
 // transport types.
 func TestTransportDiverseHonorsConstraint(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("transport-diverse", Bundle(), policywasm.WithPreset("transport-diverse"))
+	l, err := NewEngine("transport-diverse")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -518,7 +499,7 @@ func TestTransportDiverseHonorsConstraint(t *testing.T) {
 // TestTrustTieredHonorsConstraint: prefers the fully-trusted route even when a
 // partially-trusted one is faster.
 func TestTrustTieredHonorsConstraint(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("trust-tiered", Bundle(), policywasm.WithPreset("trust-tiered"))
+	l, err := NewEngine("trust-tiered")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}
@@ -541,7 +522,7 @@ func TestTrustTieredHonorsConstraint(t *testing.T) {
 // TestTimeOfDayHonorsConstraint: the shape is a deterministic function of the
 // wall-clock hour stamped into the context.
 func TestTimeOfDayHonorsConstraint(t *testing.T) {
-	l, err := policywasm.NewLoaderBytes("time-of-day", Bundle(), policywasm.WithPreset("time-of-day"))
+	l, err := NewEngine("time-of-day")
 	if err != nil {
 		t.Fatalf("NewLoaderBytes: %v", err)
 	}

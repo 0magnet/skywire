@@ -98,8 +98,11 @@ skywire cli visor ping mux-bw <pk> --routes 3 --output run.ndjson --probe-rtt
 ## Routing policies
 
 A routing policy decides, per dial and per tick, how many legs to run
-and which peers to use. Policies are sandboxed WASM or Starlark
-programs; several presets ship in the binary:
+and which peers to use. Several presets ship in the binary, and your own
+policy can be a sandboxed WASM or Starlark program. The default is
+`preset:adaptive`. It gives a proxy client four tunnels that share its
+streams. Each tunnel sends over one route and
+keeps a second one ready. `none` turns policies off.
 
 ```
 skywire cli route policy list          # rotating-bw, elastic-mux, latency-adaptive, …
@@ -118,10 +121,10 @@ skywire cli proxy start --pk <server-pk> --routing-policy preset:rotating-bw
 skywire cli visor app arg routing-policy skysocks-client preset:latency-adaptive
 
 # for every dial of the visor (writes POLICYPERDIAL in skywire.conf)
-sudo skywire autoconfig --policy preset:adaptive
+sudo skywire autoconfig --policy none
 
 # the same on the running visor, for dials after the next restart
-skywire cli config set routing.policy_per_dial=preset:adaptive
+skywire cli config set routing.policy_per_dial=none
 ```
 
 Custom policies load from a file: `--routing-policy @my-policy.star`

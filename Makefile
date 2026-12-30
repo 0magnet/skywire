@@ -523,53 +523,6 @@ test-wasm-policy: ## Rebuild app-mux.wasm from source with TinyGo and run the po
 	cd docs/examples/routing-policies/wasm/app-mux && GOTOOLCHAIN=$$(cd ../../../../.. && TINYGO=$(TINYGO) sh scripts/tinygo-toolchain.sh) $(TINYGO) build -target=wasi -no-debug -opt=2 -o "$(CURDIR)/build/wasm-fixtures/app-mux.wasm" .
 	SKYWIRE_APPMUX_WASM="$(CURDIR)/build/wasm-fixtures/app-mux.wasm" go test -mod=vendor -count=1 -v -run TestWasmEvaluator ./pkg/router/policy/wasm/
 
-BUNDLE_WASM_SRC = docs/examples/routing-policies/wasm/bundle
-BUNDLE_WASM = pkg/router/policy/wasm/presets/bundle.wasm
-
-bundle-wasm: ## Rebuild the COMMITTED routing-policy bundle.wasm (pkg/router/policy/wasm/presets) from source with TinyGo, then check parity
-	@command -v $(TINYGO) >/dev/null 2>&1 || { echo "tinygo not installed — see docs/examples/routing-policies/wasm/README.md (TinyGo 0.41+)"; exit 1; }
-	cd $(BUNDLE_WASM_SRC) && GOTOOLCHAIN=$$(cd "$(CURDIR)" && TINYGO=$(TINYGO) sh scripts/tinygo-toolchain.sh) $(TINYGO) build -target=wasi -no-debug -opt=2 -o "$(CURDIR)/$(BUNDLE_WASM)" .
-	@echo "rebuilt $(BUNDLE_WASM). Verifying native<->wazero parity..."
-	go test -count=1 -run 'TestDecideParity|TestTickParity' ./pkg/router/policy/wasm/presets/
-	@echo "review with 'git status' and commit $(BUNDLE_WASM) intentionally."
-
-check-bundle-wasm: ## Warn if the committed routing-policy bundle.wasm differs from a fresh TinyGo build
-	@command -v $(TINYGO) >/dev/null 2>&1 || { echo "tinygo not installed — see docs/examples/routing-policies/wasm/README.md (TinyGo 0.41+)"; exit 1; }
-	@# pkg/router/policy/wasm/presets/bundle.wasm is a build artifact committed to
-	@# the repo and embedded in the visor: a native visor on a preset:* policy runs
-	@# it via wazero. A stale one ships DIFFERENT routing decisions (and different
-	@# mux-control tunable defaults) than the source it is a compilation of
-	@# (pkg/router/policy/preset) — exactly #4325.
-	@#
-	@# This used to FAIL on any byte difference. It does not any more, because the
-	@# build is not byte-reproducible across machines and the gate spent days red
-	@# on develop while nothing was actually stale. Measured: same TinyGo 0.42.0,
-	@# same Go 1.27.1, and CI's build came out 34 bytes smaller than the committed
-	@# blob (1110801 vs 1110835). Ruled out as causes — GOEXPERIMENT (incl. the
-	@# distro's nodwarf5), -trimpath, the build path, the TinyGo distribution
-	@# (official release tarball vs the distro package) and the Go distribution
-	@# (upstream go1.27.1 tarball vs the distro's). The local build is
-	@# deterministic and byte-identical to the committed blob; CI's differs
-	@# consistently. Whatever the remaining 34 bytes are, they are not staleness.
-	@#
-	@# Staleness is caught properly, and semantically, by the parity test in
-	@# pkg/router/policy/wasm/presets: it loads the COMMITTED blob through wazero
-	@# and compares it field-for-field against the native preset package, so a
-	@# blob built from a different revision of that package fails there and in the
-	@# ordinary linux lane. That is the gate. This target is the provenance hint
-	@# that goes with it, and a hint that cannot distinguish "rebuilt elsewhere"
-	@# from "out of date" has no business failing a build.
-	@tmp=$$(mktemp) && \
-	( cd $(BUNDLE_WASM_SRC) && GOTOOLCHAIN=$$(cd "$(CURDIR)" && TINYGO=$(TINYGO) sh scripts/tinygo-toolchain.sh) $(TINYGO) build -target=wasi -no-debug -opt=2 -o "$$tmp" . ) && \
-	if cmp -s "$$tmp" "$(BUNDLE_WASM)"; then rm -f "$$tmp"; echo "The committed routing-policy bundle.wasm is byte-identical to a fresh build."; else \
-		echo "NOTE: the committed routing-policy bundle.wasm differs from a fresh build here."; \
-		echo "      Byte equality does not hold across toolchain builds, so this is not by"; \
-		echo "      itself staleness. If you CHANGED pkg/router/policy/preset, run"; \
-		echo "      'make bundle-wasm' and commit the result; the parity test in"; \
-		echo "      pkg/router/policy/wasm/presets is what actually fails on a stale blob."; \
-		ls -l "$$tmp" "$(CURDIR)/$(BUNDLE_WASM)"; rm -f "$$tmp"; \
-	fi
-
 # The WebGL graph view is its own small module, committed gzipped. It is built
 # with the go.mod toolchain so the build is byte-reproducible and matches the
 # committed pkg/wasmhv/wasm_exec.js.
@@ -788,7 +741,7 @@ dep-github-release:
 build-docker: ## Build docker image (alias for docker-build)
 	bash ./docker/docker_build.sh prod "" $(BUILD_ARCH)
 
-.PHONY: bundle-wasm check-bundle-wasm check-lang-zh
+.PHONY: check-lang-zh
 
 config: ## Create or regenerate a config with correct default app bin_path for `make build`
 	$(BUILD_PATH)skywire-cli config gen -irx --binpath $(BUILD_PATH)apps

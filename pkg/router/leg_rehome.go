@@ -167,6 +167,7 @@ func rehomeFinish(g, s *RouteGroup, tp *transport.ManagedTransport, nonce uint64
 		routing.LegRehomeCommit, legControlInBand); err != nil {
 		g.logger.WithError(err).Warnf("Re-home: failed to send the commit for leg %d", idx)
 	}
+	g.parkSpareLeg(tp.Entry.ID)
 	s.noteTunnelConsumed(g.desc.DstPort())
 	go func() {
 		if err := s.Close(); err != nil {

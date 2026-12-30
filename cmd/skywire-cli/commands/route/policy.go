@@ -32,21 +32,19 @@ type policyTestEngine interface {
 	Decide(ctx context.Context, rctx policy.RoutingContext, candidates []policy.Candidate) (policy.RouteSpec, error)
 }
 
-// loadPolicyEngine picks the backend by extension (".wasm" is WASM, else Starlark),
-// matching the visor's SetAppRoutingPolicy so tests use the backend the visor runs.
+// loadPolicyEngine picks the backend by name or extension (".wasm" is WASM,
+// else Starlark), matching the visor's SetAppRoutingPolicy so tests use the backend the visor runs.
 func loadPolicyEngine(path string, src []byte, clock fixedClock) (policyTestEngine, error) {
 	logger := func(format string, args ...any) {
 		cmdutil.Eprintf("[policy log] "+format+"\n", args...)
+	}
+	if name, ok := strings.CutPrefix(path, "preset:"); ok && wasmpresets.Has(name) {
+		return wasmpresets.NewEngine(name)
 	}
 	if strings.EqualFold(filepath.Ext(path), ".wasm") {
 		opts := []policywasm.Option{
 			policywasm.WithClock(clock),
 			policywasm.WithLogger(logger),
-		}
-		// A "preset:<name>.wasm" path picks a preset from the combined bundle, so stamp the name.
-		// A plain @file.wasm is a single-preset module and gets no stamp.
-		if name, ok := strings.CutPrefix(path, "preset:"); ok {
-			opts = append(opts, policywasm.WithPreset(strings.TrimSuffix(name, ".wasm")))
 		}
 		return policywasm.NewEvaluator(path, src, opts...)
 	}
@@ -71,14 +69,14 @@ func init() {
 	policyTestCmd.Flags().StringVarP(&policyScriptPath, "script", "s", "",
 		"path to the skylark policy file (.star)")
 	policyTestCmd.Flags().StringVarP(&policyPresetName, "preset", "p", "",
-		"built-in preset name (Starlark or [wasm]) to test instead of a --script file (see `route policy list`)")
+		"built-in preset name to test instead of a --script file (see `route policy list`)")
 	policyTestCmd.Flags().StringVarP(&policyDialJSON, "dial", "d", "{}",
 		"synthetic dial context as JSON — see the docs for the schema")
 
 	policyBenchCmd.Flags().StringVarP(&policyScriptPath, "script", "s", "",
 		"path to the skylark policy file (.star)")
 	policyBenchCmd.Flags().StringVarP(&policyPresetName, "preset", "p", "",
-		"built-in preset name (Starlark or [wasm]) to benchmark instead of a --script file")
+		"built-in preset name to benchmark instead of a --script file")
 	policyBenchCmd.Flags().IntVarP(&policyBenchIter, "iter", "n", 100_000,
 		"number of evaluations to run")
 }
@@ -106,7 +104,7 @@ func presetSummary(name string) string {
 }
 
 // allPresetNames returns every selectable preset name (Starlark then
-// WASM), used in "unknown preset" error messages.
+// compiled in), used in "unknown preset" error messages.
 func allPresetNames() []string {
 	names := append([]string{}, presets.Names()...)
 	names = append(names, wasmpresets.Names()...)
@@ -122,7 +120,7 @@ compiling a file via the config value:
   "routing": { "policy_per_dial": "preset:<name>" }
 
 Presets come in two flavors: Starlark (interpreted at load) and
-compiled WASM (tagged [wasm]). Both are selected the same way.
+compiled into skywire (tagged [go]). Both are selected the same way.
 
 Preview one with ` + "`route policy test --preset <name>`" + ` or read its
 source with ` + "`route policy show <name>`" + `.`,
@@ -135,7 +133,7 @@ source with ` + "`route policy show <name>`" + `.`,
 			}
 		}
 		for _, name := range wasmpresets.Names() {
-			label := name + "  [wasm]"
+			label := name + "  [go]"
 			if s, ok := wasmpresets.Describe(name); ok && s != "" {
 				cmdutil.Printf("%-20s %s\n", label, s)
 			} else {
@@ -148,7 +146,7 @@ source with ` + "`route policy show <name>`" + `.`,
 
 var policyShowCmd = &cobra.Command{
 	Use:   "show <name>",
-	Short: "Print a built-in preset's Starlark source (or a WASM preset's summary)",
+	Short: "Print a built-in preset's Starlark source (or a compiled-in preset's summary)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(_ *cobra.Command, args []string) error {
 		name := args[0]
@@ -160,7 +158,7 @@ var policyShowCmd = &cobra.Command{
 			if desc, ok := wasmpresets.Describe(name); ok && desc != "" {
 				cmdutil.Println(desc)
 			}
-			cmdutil.Printf("compiled WASM module — no source; see docs/examples/routing-policies/wasm/%s/main.go\n", name)
+			cmdutil.Printf("compiled into skywire, source in pkg/router/policy/preset\n")
 			return nil
 		}
 		return fmt.Errorf("unknown preset %q; available: %s", name, strings.Join(allPresetNames(), ", "))
@@ -174,15 +172,13 @@ func resolvePolicySource() (string, []byte, error) {
 	case policyPresetName != "" && policyScriptPath != "":
 		return "", nil, errors.New("pass only one of --preset or --script")
 	case policyPresetName != "":
-		// Prefer Starlark on a name collision, then a WASM preset. The path extension decides the
-		// backend in loadPolicyEngine.
+		// Prefer Starlark on a name collision, then a compiled-in preset. loadPolicyEngine
+		// picks the backend from the path.
 		if src, ok := presets.Source(policyPresetName); ok {
 			return "preset:" + policyPresetName + ".star", []byte(src), nil
 		}
 		if wasmpresets.Has(policyPresetName) {
-			// The bundle carries every preset. ".wasm" selects the wasm backend and "preset:" tells
-			// loadPolicyEngine which name to stamp.
-			return "preset:" + policyPresetName + ".wasm", wasmpresets.Bundle(), nil
+			return "preset:" + policyPresetName, nil, nil
 		}
 		return "", nil, fmt.Errorf("unknown preset %q; available: %s", policyPresetName, strings.Join(allPresetNames(), ", "))
 	case policyScriptPath != "":
@@ -366,6 +362,7 @@ type specJSON struct {
 	ForwardMinHops          int               `json:"forward_min_hops,omitempty"`
 	ReverseMinHops          int               `json:"reverse_min_hops,omitempty"`
 	RotationIntervalSeconds int               `json:"rotation_interval_seconds,omitempty"`
+	SessionShape            string            `json:"session_shape,omitempty"`
 	Fallback                string            `json:"fallback,omitempty"`
 	Distribution            string            `json:"distribution,omitempty"`
 }
@@ -381,6 +378,7 @@ func specToJSON(s policy.RouteSpec) specJSON {
 		ForwardMinHops:          s.ForwardMinHops,
 		ReverseMinHops:          s.ReverseMinHops,
 		RotationIntervalSeconds: s.RotationIntervalSeconds,
+		SessionShape:            s.SessionShape,
 		Fallback:                s.Fallback,
 		Distribution:            s.Distribution,
 	}

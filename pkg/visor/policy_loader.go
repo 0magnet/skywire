@@ -26,17 +26,15 @@ func loadPolicyEngine(raw string, provider policy.Provider, logger func(string, 
 	if raw == "" || raw == "none" {
 		return nil, nil
 	}
-	// preset:<name> uses an embedded WASM preset if one matches, else the Starlark loader.
+	// preset:<name> uses a compiled-in preset if one matches, else the Starlark loader.
 	if name, ok := strings.CutPrefix(raw, "preset:"); ok {
 		if wasmpresets.Has(name) {
-			l, err := policywasm.NewLoaderBytes(name, wasmpresets.Bundle(),
-				policywasm.WithPreset(name),
-				policywasm.WithLogger(logger),
-				policywasm.WithProvider(provider))
+			e, err := wasmpresets.NewEngine(name)
 			if err != nil {
 				return nil, err
 			}
-			return &policyEngine{engine: l, watch: l.Watch, tag: "router.policy.wasm"}, nil
+			watch := func(func(string, ...any)) error { return nil }
+			return &policyEngine{engine: e, watch: watch, tag: "router.policy"}, nil
 		}
 	}
 	if isWasmPath(raw) {

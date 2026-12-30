@@ -30,12 +30,9 @@ func loadMuxBwPolicyEngine(raw string, logger func(string, ...any)) (policy.Engi
 	prov := policy.NopProvider()
 	if name, ok := strings.CutPrefix(raw, "preset:"); ok {
 		if wasmpresets.Has(name) {
-			return policywasm.NewLoaderBytes(name, wasmpresets.Bundle(),
-				policywasm.WithPreset(name),
-				policywasm.WithLogger(logger),
-				policywasm.WithProvider(prov))
+			return wasmpresets.NewEngine(name)
 		}
-		// Not a bundle preset — let the Starlark loader resolve preset:<name>
+		// Not compiled in, so let the Starlark loader resolve preset:<name>
 		// from its registry (or error on an unknown name).
 	}
 	if strings.HasPrefix(raw, "@") &&

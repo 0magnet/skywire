@@ -232,6 +232,10 @@ type DialOptions struct {
 	// RotationIntervalSeconds > 0 runs the rotation hook every N seconds to drop or add legs,
 	// from RouteSpec.RotationIntervalSeconds.
 	RotationIntervalSeconds int
+
+	// SessionShape is the shape the routing policy wants for a pooled app's session, from
+	// RouteSpec.SessionShape.
+	SessionShape string
 }
 
 // DefaultDialOptions returns default dial options.

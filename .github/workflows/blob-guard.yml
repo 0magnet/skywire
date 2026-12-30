@@ -41,7 +41,6 @@ jobs:
           ALLOWLIST="docs/graph/viewer/api/layout.json
           pkg/geoip/GeoLite2-City.mmdb.gz
           pkg/tpviz/legacy/bundle.js
-          pkg/router/policy/wasm/presets/bundle.wasm
           vendor/"
 
           git fetch --no-tags --quiet origin \

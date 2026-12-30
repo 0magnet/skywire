@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/router/policy/preset"
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
@@ -19,17 +18,17 @@ func TestSelfHealDegreeCapsPooledActiveTunnel(t *testing.T) {
 	r := newPoolTestRouter(t)
 	exit, _ := cipher.GenerateKeyPair()
 	local, _ := cipher.GenerateKeyPair()
-	adaptiveWidth := preset.AdaptRevActive() + preset.AdaptStandbyMax()
+	const adaptiveWidth = 514 // the widest an operator could ask for
 
 	active, _ := poolTunnel(t, r, exit, local, 49190, tunnelRoleActive,
 		[]routing.Hop{{TpID: uuid.New(), From: local, To: exit}}, 40, 0)
 	active.SetAppName(app)
 	active.SetTunnelRole(tunnelRoleActive)
 	active.SetSelfHeal(func([]string) {}, adaptiveWidth)
-	require.Equal(t, preset.AdaptCap(), active.muxWidthTarget())
+	require.Equal(t, pooledSelfHealMax, active.muxWidthTarget())
 
 	active.setSelfHealTarget(adaptiveWidth)
-	require.Equal(t, preset.AdaptCap(), active.muxWidthTarget(), "the per-tick retarget is capped the same way")
+	require.Equal(t, pooledSelfHealMax, active.muxWidthTarget(), "the per-tick retarget is capped the same way")
 
 	active.setSelfHealTarget(2)
 	require.Equal(t, 2, active.selfHealDegree(2), "a width under the cap is unchanged")

@@ -67,6 +67,24 @@ type visorStatusProvider struct{ v *Visor }
 // runtime configs. Returns nil-typed provider only when the visor is nil.
 func (v *Visor) proxyStatusProvider() proxystatus.Provider { return &visorStatusProvider{v: v} }
 
+// skysocksStatusSnapshot is the snapshot of one skysocks client session. A named session
+// gets its own, since it sizes its tunnels from it as the default one does.
+func (v *Visor) skysocksStatusSnapshot(appName string) (proxystatus.Snapshot, bool) {
+	var args []string
+	if v.conf != nil {
+		app, ok := launcherApp(v.conf, appName)
+		if ok {
+			args = append([]string{app.Binary}, app.Args...)
+		}
+	}
+	if !skysocksClientApp(appName, args) {
+		return proxystatus.Snapshot{}, false
+	}
+	p := &visorStatusProvider{v: v}
+	snap, err := p.appSnapshot(proxystatus.SurfaceSkysocks, appName)
+	return snap, err == nil
+}
+
 // StatusSnapshot builds a surface's snapshot. A missing piece gives an empty section with a
 // note, never a failed page.
 func (p *visorStatusProvider) StatusSnapshot(surface proxystatus.Surface) (proxystatus.Snapshot, error) {
@@ -77,6 +95,11 @@ func (p *visorStatusProvider) StatusSnapshot(surface proxystatus.Surface) (proxy
 	if app == "" {
 		return proxystatus.Snapshot{Surface: surface}, fmt.Errorf("unknown surface %q", surface)
 	}
+	return p.appSnapshot(surface, app)
+}
+
+// appSnapshot is StatusSnapshot for the app that serves the surface.
+func (p *visorStatusProvider) appSnapshot(surface proxystatus.Surface, app string) (proxystatus.Snapshot, error) {
 	snap := proxystatus.Snapshot{Surface: surface, App: app}
 
 	if p.v.procM != nil {

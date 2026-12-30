@@ -614,7 +614,7 @@ var envMap = map[string]EnvMapping{
 	"hv-ui-disable":    {Key: "HVUIDISABLE", Format: EnvFormatBool},
 
 	// Memory and autoconnect limits
-	"policy":                {Key: "POLICYPERDIAL", Format: EnvFormatString, Default: "none"},
+	"policy":                {Key: "POLICYPERDIAL", Format: EnvFormatString, Default: "preset:adaptive"},
 	"memory-limit":          {Key: "MEMORYLIMIT", Format: EnvFormatString, Default: "none"},
 	"autoconn-max-total":    {Key: "AUTOCONNMAXTOTAL", Format: EnvFormatInt, Default: "0"},
 	"autoconn-site-links":   {Key: "AUTOCONNSITELINKS", Format: EnvFormatInt, Default: "2"},

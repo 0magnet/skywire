@@ -651,6 +651,13 @@ func (r *router) finishDial(
 		muxTarget = 1
 		policyTarget = 1
 	}
+	// A pooled tunnel takes its width from the session shape, so the shape converger is the
+	// only controller of its legs.
+	if opts != nil && opts.SessionShape != "" && nrg.rg.TunnelRole() != "" {
+		nrg.rg.setSessionShape(opts.SessionShape)
+		muxTarget = 1
+		policyTarget = 1
+	}
 	if policyTarget > 1 {
 		// Copy into locals so the goroutine does not race the dial return.
 		optsCopy := *opts

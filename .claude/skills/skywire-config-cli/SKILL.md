@@ -66,9 +66,8 @@ Privacy / routing / transport knobs (verified to land in the JSON):
   / `--sudph` set per-type ports that override it.
 - `--mux-fec` turns on forward error correction on mux routes. The route count is a routing policy output now, so there is no flag for it.
 - `--policy <spec>` → `routing.policy_per_dial`. Per-dial routing policy:
-  `preset:<name>` (e.g. `preset:adaptive`), `@/path/policy.star`,
-  `@/path/policy.wasm`, inline Starlark, or empty for built-in defaults.
-  The default is empty, so the adaptive preset is opt-in.
+  `preset:<name>`, `none`, `@/path/policy.star`, `@/path/policy.wasm` or
+  inline Starlark. Unset is `preset:adaptive`, and `none` turns it off.
 - `--cascade` → `routing.enable_cascade_route_setup`. Opt into source-driven
   cascade route setup; default is the legacy setup-node path.
 - `--calculate-routes` → `routing.calculate_routes` (local route calc, no RF).

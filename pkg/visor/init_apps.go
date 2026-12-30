@@ -70,14 +70,7 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 	// Give apps serving their own status host the visor's per-leg mux telemetry. The provider
 	// is resolved lazily at call time.
 	procM.SetProxyStatusFn(func(appName string) (proxystatus.Snapshot, bool) {
-		if appName != skyenv.SkysocksClientName {
-			return proxystatus.Snapshot{}, false
-		}
-		snap, err := v.proxyStatusProvider().StatusSnapshot(proxystatus.SurfaceSkysocks)
-		if err != nil {
-			return proxystatus.Snapshot{}, false
-		}
-		return snap, true
+		return v.skysocksStatusSnapshot(appName)
 	})
 
 	// Skychat reads the contact book so a contact named there shows by name

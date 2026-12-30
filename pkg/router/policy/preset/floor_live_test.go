@@ -5,9 +5,7 @@ import "testing"
 // TestAdaptTargetHonorsFloorLive checks a raised floor pulls up the active set on every
 // tick, even under load.
 func TestAdaptTargetHonorsFloorLive(t *testing.T) {
-	saved := AdaptRevActive()
-	defer SetAdaptRevActive(saved)
-	SetAdaptRevActive(3)
+	setAdaptive(t, 512, 8, 3)
 
 	// Saturated engine whose target has shrunk to 1 (below the raised floor).
 	e := seedSaturatedAdaptive(1)

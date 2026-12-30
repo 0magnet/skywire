@@ -51,14 +51,6 @@ type RoutingContextWire struct {
 type DecideInputWire struct {
 	Ctx        RoutingContextWire `json:"ctx"`
 	Candidates []CandidateWire    `json:"candidates"`
-	// Preset names the active preset for the bundle to dispatch on. Single-preset modules ignore
-	// it.
-	Preset string `json:"preset,omitempty"`
-	// AdaptCap, AdaptRevActive and AdaptStandbyMax pass the host's widths into the guest
-	// (#4325). Zero means unset.
-	AdaptCap        int `json:"adapt_cap,omitempty"`
-	AdaptRevActive  int `json:"adapt_rev_active,omitempty"`
-	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
 // LegChangeInputWire is the input of on_leg_change.
@@ -66,12 +58,6 @@ type LegChangeInputWire struct {
 	Ctx    RoutingContextWire `json:"ctx"`
 	Legs   []LegInfoWire      `json:"legs"`
 	Change LegChangeWire      `json:"change"`
-	// Preset — see DecideInputWire.Preset.
-	Preset string `json:"preset,omitempty"`
-	// AdaptCap / AdaptRevActive / AdaptStandbyMax — see DecideInputWire.
-	AdaptCap        int `json:"adapt_cap,omitempty"`
-	AdaptRevActive  int `json:"adapt_rev_active,omitempty"`
-	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
 // RouteSpecWire mirrors policy.RouteSpec, with zero meaning no override.
@@ -87,18 +73,13 @@ type RouteSpecWire struct {
 	Fallback                string         `json:"fallback,omitempty"`
 	Distribution            string         `json:"distribution,omitempty"`
 	RotationIntervalSeconds int            `json:"rotation_interval_seconds,omitempty"`
+	SessionShape            string         `json:"session_shape,omitempty"`
 }
 
 // TickInputWire is the input of on_tick.
 type TickInputWire struct {
 	Ctx  RoutingContextWire `json:"ctx"`
 	Legs []LegInfoWire      `json:"legs"`
-	// Preset — see DecideInputWire.Preset.
-	Preset string `json:"preset,omitempty"`
-	// AdaptCap / AdaptRevActive / AdaptStandbyMax — see DecideInputWire.
-	AdaptCap        int `json:"adapt_cap,omitempty"`
-	AdaptRevActive  int `json:"adapt_rev_active,omitempty"`
-	AdaptStandbyMax int `json:"adapt_standby_max,omitempty"`
 }
 
 // RotationActionWire mirrors policy.RotationAction. DropLegs indices are not stable across

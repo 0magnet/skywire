@@ -61,6 +61,7 @@ type Engine struct {
 	adaptStall      map[string]int     // per-active-leg consecutive low/no-throughput ticks under load
 	adaptRecvRate   map[string]float64 // per-active-leg EWMA recv byte-rate (throughput signal)
 	adaptPrimaryBad int                // consecutive ticks the PRIMARY (leg 0) reads as a gross outlier while a healthy alternative is active
+	adaptSpareWins  int                // consecutive quiet ticks a warm spare is far faster than the lone active leg
 
 	// ledbat (delay-based scavenger)
 	ledbatEWMA map[string]float64 // per-leg EWMA-smoothed one-way-ish delay (ms)
@@ -75,8 +76,7 @@ type Engine struct {
 	coupledCooldown        int                // ticks held steady after a grow/shed (anti-churn)
 }
 
-// New returns an initialized Engine. In the wasm bundle call it at runtime, since TinyGo's
-// interp pass can leave maps nil from a package-var initializer.
+// New returns an initialized Engine.
 func New() *Engine {
 	return &Engine{
 		latAdaptEWMA:    map[string]float64{},
@@ -519,7 +519,7 @@ const (
 	adaptAlpha     = 0.3
 	adaptPeakDecay = 0.98
 	// adaptStandbyMin is the warm spares load may never drain. The pool size above it,
-	// adaptStandbyMax, is runtime tunable and left large on purpose (#4325).
+	// adaptStandbyMax, is runtime tunable.
 	adaptStandbyMin = 1
 	// Health and anti-churn limits. A latency or low-throughput outlier must persist
 	// adaptHysteresis ticks, and a cooldown follows each reshape.
@@ -528,10 +528,13 @@ const (
 	adaptHysteresis            = 3
 	adaptReshapeCooldown       = 3
 	adaptThroughputOutlierFrac = 0.25
+	// A spare replaces a lone leg only when it is this much faster while the group is quiet,
+	// since a transfer inflates the latency of the leg that carries it.
+	adaptSpareGainMs    = 100
+	adaptQuietTickBytes = 64 << 10
 )
 
-// Adaptive widths, atomics since the RPC retunes them live. The wasm guest gets them through
-// the input wire (#4325).
+// Adaptive widths, atomics since the RPC retunes them live (#4325).
 var (
 	adaptRevActiveV  atomic.Int64
 	adaptCapV        atomic.Int64
@@ -539,11 +542,11 @@ var (
 )
 
 func init() {
-	// The download floor is 2, since one active leg over-subscribes the reorder frontier under
-	// bulk load and wedges the transfer.
-	adaptRevActiveV.Store(2)
-	adaptCapV.Store(8)
-	adaptStandbyMaxV.Store(512)
+	// One leg carries and one waits. Two carrying legs halved a lone stream, and every spare
+	// costs the peers a route.
+	adaptRevActiveV.Store(1)
+	adaptCapV.Store(1)
+	adaptStandbyMaxV.Store(1)
 }
 
 // AdaptRevActive returns the current steady active reverse width (the floor).
@@ -555,26 +558,26 @@ func AdaptCap() int { return int(adaptCapV.Load()) }
 // AdaptStandbyMax returns the warm standby pool size.
 func AdaptStandbyMax() int { return int(adaptStandbyMaxV.Load()) }
 
-// SetAdaptRevActive sets the steady active reverse width, clamped to [1, AdaptCap()].
+// SetAdaptRevActive sets the steady active reverse width (>= 1), raising the cap if needed.
 func SetAdaptRevActive(n int) int {
 	if n < 1 {
 		n = 1
 	}
-	if cap := AdaptCap(); n > cap {
-		n = cap
+	if n > AdaptCap() {
+		SetAdaptCap(n)
 	}
 	adaptRevActiveV.Store(int64(n))
 	return n
 }
 
-// SetAdaptCap sets the active width ceiling, clamped to [1, AdaptStandbyMax()], pulling
+// SetAdaptCap sets the active width ceiling (>= 1), raising the standby pool or pulling
 // adaptRevActive down if needed.
 func SetAdaptCap(n int) int {
 	if n < 1 {
 		n = 1
 	}
-	if max := AdaptStandbyMax(); n > max {
-		n = max
+	if n > AdaptStandbyMax() {
+		adaptStandbyMaxV.Store(int64(n))
 	}
 	adaptCapV.Store(int64(n))
 	if AdaptRevActive() > n {
@@ -618,8 +621,7 @@ func ApplyOverrideTunables(overrides map[string]string) bool {
 	return applied
 }
 
-// atoiPositive parses a positive integer without strconv, which the wasm guest does not
-// otherwise need.
+// atoiPositive parses a positive integer.
 func atoiPositive(s string) (int, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -925,6 +927,8 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 	if e.adaptTarget < adaptRevActive {
 		e.adaptTarget = adaptRevActive
 	}
+	// The cap bounds the legs that carry download, or an upload leg would use it up.
+	adaptCap += nonDLActive
 	desiredActive := min(e.adaptTarget+forwardExtra+nonDLActive, adaptCap)
 
 	// (0) No active legs — bring one up, preferring a healthy warm spare.
@@ -1002,6 +1006,24 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 		e.adaptPrimaryBad = 0
 		e.adaptCooldown = adaptReshapeCooldown
 		return RotationAction{DropLegs: []int{0}}
+	}
+
+	// (2.6) A lone leg has no active sibling to be judged against, so judge it against the
+	// spare.
+	activeIdx, spareFaster := e.loneLegOutrun(legs, healthyPromotable, healthyPromLat)
+	if spareFaster && aliveCount == 1 && rawTotal+rawSent < adaptQuietTickBytes {
+		e.adaptSpareWins++
+	} else {
+		e.adaptSpareWins = 0
+	}
+	if e.adaptSpareWins >= adaptHysteresis && e.adaptCooldown == 0 {
+		e.adaptSpareWins = 0
+		e.adaptCooldown = adaptReshapeCooldown
+		if activeIdx == 0 {
+			// Leg 0 cannot be parked. Self-heal dials the next spare.
+			return RotationAction{PromoteFromStandby: []int{healthyPromotable}, DropLegs: []int{0}}
+		}
+		return RotationAction{PromoteFromStandby: []int{healthyPromotable}, DemoteToStandby: []int{activeIdx}}
 	}
 
 	// Under cooldown, hold the set steady (anti-churn) — no optimization reshape.
@@ -1106,6 +1128,20 @@ func (e *Engine) tickAdaptive(legs []LegInfo) RotationAction {
 	}
 
 	return RotationAction{}
+}
+
+// loneLegOutrun returns the active leg's index and whether the measured spare is faster by
+// adaptOutlierMult and adaptSpareGainMs.
+func (e *Engine) loneLegOutrun(legs []LegInfo, spareIdx int, spareLat float64) (int, bool) {
+	for _, l := range legs {
+		if !l.Alive || l.Standby {
+			continue
+		}
+		lat := e.adaptLatEWMA[l.TransportID]
+		return l.Index, spareIdx >= 0 && spareLat > 0 &&
+			lat > adaptOutlierMult*spareLat && lat-spareLat > adaptSpareGainMs
+	}
+	return -1, false
 }
 
 // legUnhealthyLat reports a gross latency outlier. Unknown latency (<= 0) is healthy.

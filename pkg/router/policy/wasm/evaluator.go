@@ -20,7 +20,6 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 
 	"github.com/skycoin/skywire/pkg/router/policy"
-	"github.com/skycoin/skywire/pkg/router/policy/preset"
 )
 
 // wasmPtr narrows a wazero result to a WASM32 pointer with a range check (gosec G115).
@@ -47,8 +46,6 @@ type Evaluator struct {
 	clock    Clock
 	maxSteps int64
 	logger   func(format string, args ...any)
-	// preset, if set, is stamped into input wires for bundle dispatch.
-	preset string
 
 	mu           sync.Mutex
 	instance     api.Module
@@ -77,12 +74,6 @@ func WithLogger(f func(format string, args ...any)) Option {
 // WithClock injects a Clock for ctx.NowUnixNano stamping.
 func WithClock(c Clock) Option {
 	return func(e *Evaluator) { e.clock = c }
-}
-
-// WithPreset sets the preset name for the bundle module. Leave unset for single-preset
-// modules.
-func WithPreset(name string) Option {
-	return func(e *Evaluator) { e.preset = name }
 }
 
 type systemClock struct{}
@@ -187,15 +178,10 @@ func (e *Evaluator) Decide(ctx context.Context, rctx policy.RoutingContext, cand
 	if rctx.Now.IsZero() {
 		rctx.Now = e.clock.Now()
 	}
-	// Apply overrides to the host atomics before stamping the wire, so they persist into later
-	// on_tick calls.
-	preset.ApplyOverrideTunables(rctx.CLIOverrides)
 	input := DecideInputWire{
 		Ctx:        wireFromCtx(rctx),
 		Candidates: wireFromCandidates(candidates),
-		Preset:     e.preset,
 	}
-	stampTunables(&input.AdaptCap, &input.AdaptRevActive, &input.AdaptStandbyMax)
 	out, err := e.call(ctx, e.exportDecide, "decide_route", input)
 	if err != nil {
 		return policy.RouteSpec{}, err
@@ -216,11 +202,9 @@ func (e *Evaluator) OnTick(ctx context.Context, rctx policy.RoutingContext, legs
 		rctx.Now = e.clock.Now()
 	}
 	input := TickInputWire{
-		Ctx:    wireFromCtx(rctx),
-		Legs:   wireFromLegs(legs),
-		Preset: e.preset,
+		Ctx:  wireFromCtx(rctx),
+		Legs: wireFromLegs(legs),
 	}
-	stampTunables(&input.AdaptCap, &input.AdaptRevActive, &input.AdaptStandbyMax)
 	wire, err := e.callRotation(ctx, e.exportTick, "on_tick", input)
 	if err != nil {
 		return policy.RotationAction{}, err
@@ -299,9 +283,7 @@ func (e *Evaluator) OnLegChange(ctx context.Context, rctx policy.RoutingContext,
 		Ctx:    wireFromCtx(rctx),
 		Legs:   wireFromLegs(legs),
 		Change: LegChangeWire{Event: change.Event, LegIndex: change.LegIndex},
-		Preset: e.preset,
 	}
-	stampTunables(&input.AdaptCap, &input.AdaptRevActive, &input.AdaptStandbyMax)
 	return e.callExport(ctx, e.exportLeg, "on_leg_change", input)
 }
 
@@ -358,23 +340,6 @@ func (e *Evaluator) callExport(ctx context.Context, fn api.Function, name string
 		return policy.RouteSpec{}, err
 	}
 	return specFromWire(wire), nil
-}
-
-// stampTunables copies the host's adaptive widths into the input wire, since the guest
-// cannot see host setters. They are always >= 1.
-func stampTunables(cap, revActive, standbyMax *int) {
-	*cap = preset.AdaptCap()
-	*revActive = preset.AdaptRevActive()
-	*standbyMax = preset.AdaptStandbyMax()
-}
-
-// SelfHealTarget is the adaptive preset's live pool size, active plus standby, so lowering
-// it re-caps self-heal. ok=false for other presets.
-func (e *Evaluator) SelfHealTarget() (int, bool) {
-	if e.preset == "adaptive" {
-		return preset.AdaptRevActive() + preset.AdaptStandbyMax(), true
-	}
-	return 0, false
 }
 
 // wireFromCtx flattens a policy.RoutingContext to its wire shape.
@@ -437,6 +402,7 @@ func specFromWire(w RouteSpecWire) policy.RouteSpec {
 		Fallback:                w.Fallback,
 		Distribution:            w.Distribution,
 		RotationIntervalSeconds: w.RotationIntervalSeconds,
+		SessionShape:            w.SessionShape,
 	}
 	if w.Chosen != nil {
 		c := candidateFromWire(*w.Chosen)

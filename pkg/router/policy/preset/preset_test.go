@@ -19,9 +19,9 @@ func TestDecide_ShapePresets(t *testing.T) {
 		{"latency-adaptive", Context{App: "vpn-client"}, Spec{Mux: 5, MinHops: 2, RotationIntervalSeconds: 30, Distribution: "auto"}},
 		{"elastic-mux", Context{App: "skynet-client"}, Spec{Mux: 2, MinHops: 2, RotationIntervalSeconds: 20, Distribution: "auto"}},
 		{"probe-and-prune", Context{App: "skynet-client"}, Spec{Mux: 3, MinHops: 2, RotationIntervalSeconds: 30, Distribution: "auto"}},
-		{"adaptive", Context{App: "vpn-client"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, Distribution: "capacity"}},
+		{"adaptive", Context{App: "vpn-client"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x2"}},
 		{"adaptive/chat", Context{App: "skychat"}, Spec{Mux: 1}},
-		{"adaptive/custom-session", Context{App: "g8"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, Distribution: "capacity"}},
+		{"adaptive/custom-session", Context{App: "g8"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x2"}},
 		{"ledbat", Context{App: "skysocks-client"}, Spec{Mux: 3, MinHops: 2, RotationIntervalSeconds: 20, Distribution: "auto"}},
 		{"ledbat/chat", Context{App: "skychat"}, Spec{Mux: 1}},
 	}
@@ -75,7 +75,7 @@ func TestDecide_Adaptive(t *testing.T) {
 		t.Fatalf("adaptive should seed the most transport-diverse route (b); got %+v", got.Chosen)
 	}
 	if got.Mux != AdaptRevActive()+AdaptStandbyMax() || got.ForwardMux != 0 || got.ReverseMux != 0 ||
-		got.RotationIntervalSeconds != 20 || got.Distribution != "capacity" ||
+		got.RotationIntervalSeconds != 20 || got.Distribution != "" || got.SessionShape != "4x2" ||
 		got.MinHops != 0 {
 		t.Errorf("adaptive seed shape changed: %+v", got)
 	}
@@ -162,6 +162,7 @@ func TestEngine_OnTick_AdaptiveHoldsWarmStandby(t *testing.T) {
 // TestEngine_OnTick_AdaptiveParksSlowestFirst checks the highest-latency legs are parked
 // first.
 func TestEngine_OnTick_AdaptiveParksSlowestFirst(t *testing.T) {
+	wideAdaptive(t)
 	e := New()
 	// Target 3 leaves an active set to check, leg 0 plus the two fastest.
 	e.adaptTarget = 3
@@ -297,6 +298,7 @@ func TestEngine_OnTick_AdaptiveSwapsBadPrimary(t *testing.T) {
 // TestEngine_OnTick_AdaptiveCapsActiveUnderLoad checks active legs are capped at AdaptCap()
 // even when saturated.
 func TestEngine_OnTick_AdaptiveCapsActiveUnderLoad(t *testing.T) {
+	wideAdaptive(t)
 	// Pin the runtime-tunable cap to 8 so this test exercises the capping logic
 	// deterministically regardless of the shipped default (which is now 60).
 	restoreCap := AdaptCap()
@@ -354,6 +356,22 @@ func TestDecide_TimeOfDay(t *testing.T) {
 	}
 }
 
+// setAdaptive pins the three widths for one test.
+func setAdaptive(t *testing.T, standby, limit, width int) {
+	t.Helper()
+	s, c, w := AdaptStandbyMax(), AdaptCap(), AdaptRevActive()
+	t.Cleanup(func() { SetAdaptStandbyMax(s); SetAdaptCap(c); SetAdaptRevActive(w) })
+	SetAdaptStandbyMax(standby)
+	SetAdaptCap(limit)
+	SetAdaptRevActive(width)
+}
+
+// wideAdaptive pins the striping widths an operator can still choose.
+func wideAdaptive(t *testing.T) {
+	t.Helper()
+	setAdaptive(t, 512, 8, 2)
+}
+
 // seedSaturatedAdaptive builds a saturated Engine at target with the streak met, so one
 // OnTick exercises growth.
 func seedSaturatedAdaptive(target int) *Engine {
@@ -380,6 +398,7 @@ func standbyLeg(idx int, tid string) LegInfo {
 // TestEngine_OnTick_AdaptiveStandbyFloor checks load never drains standby below
 // adaptStandbyMin and a dropped leg is replaced.
 func TestEngine_OnTick_AdaptiveStandbyFloor(t *testing.T) {
+	wideAdaptive(t)
 	// (A) At the floor under saturation, grow with a fresh leg, not the last spare.
 	e := seedSaturatedAdaptive(2)
 	atFloor := []LegInfo{
@@ -470,6 +489,7 @@ func TestEngine_OnTick_AdaptiveStandbyFloor(t *testing.T) {
 // TestEngine_OnTick_AdaptiveReverseFloor checks a floor of active download-class legs
 // (Direct == Flipped), in both flip states.
 func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
+	wideAdaptive(t)
 	SetAdaptRevActive(1)
 	SetAdaptCap(8)
 
@@ -528,6 +548,7 @@ func TestEngine_OnTick_AdaptiveReverseFloor(t *testing.T) {
 // TestEngine_OnTick_AdaptiveEvictsGrossOutlier checks only gross latency outliers are
 // evicted, never leg 0.
 func TestEngine_OnTick_AdaptiveEvictsGrossOutlier(t *testing.T) {
+	wideAdaptive(t)
 	// Target 2 keeps a steady width, to isolate the health decision.
 	e := New()
 	e.adaptTarget = 2
@@ -560,6 +581,7 @@ func TestEngine_OnTick_AdaptiveEvictsGrossOutlier(t *testing.T) {
 // TestEngine_OnTick_AdaptiveStableUnderSteady checks the active set converges under steady
 // load and stops reshaping.
 func TestEngine_OnTick_AdaptiveStableUnderSteady(t *testing.T) {
+	wideAdaptive(t)
 	// Pin cap 8 and floor 1. Set the cap first so the floor is not clamped.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
@@ -912,6 +934,7 @@ func (s *adaptiveSim) step() RotationAction { //nolint:unparam // test helper: r
 // TestEngine_OnTick_AdaptiveForwardWidensOnUpload checks upload widens with AddForwardLeg
 // only.
 func TestEngine_OnTick_AdaptiveForwardWidensOnUpload(t *testing.T) {
+	wideAdaptive(t)
 	// Pin cap 8 and floor 1 before newAdaptiveSim, since New() seeds adaptTarget from the floor.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
@@ -944,6 +967,7 @@ func TestEngine_OnTick_AdaptiveForwardWidensOnUpload(t *testing.T) {
 // TestEngine_OnTick_AdaptiveReverseWidensOnDownload checks download widens with AddLeg and
 // never AddForwardLeg.
 func TestEngine_OnTick_AdaptiveReverseWidensOnDownload(t *testing.T) {
+	wideAdaptive(t)
 	s := newAdaptiveSim(0, 1_000_000) // zero upload, heavy download
 	for range 20 {
 		s.step()
@@ -965,6 +989,7 @@ func TestEngine_OnTick_AdaptiveReverseWidensOnDownload(t *testing.T) {
 // TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle checks an idle upload returns to one
 // forward leg.
 func TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle(t *testing.T) {
+	wideAdaptive(t)
 	// Pin cap 8 and floor 1 before newAdaptiveSim, so idle collapses to one active leg.
 	restoreCap := AdaptCap()
 	SetAdaptCap(8)
@@ -1000,6 +1025,7 @@ func TestEngine_OnTick_AdaptiveForwardCollapsesOnIdle(t *testing.T) {
 // TestEngine_OnTick_AdaptiveShedsExcessStandby checks lowering AdaptStandbyMax drops the
 // slowest surplus standbys in one tick.
 func TestEngine_OnTick_AdaptiveShedsExcessStandby(t *testing.T) {
+	setAdaptive(t, 512, 8, 1)
 	// Snapshot and restore the process-global tunables (other tests read them).
 	origStandby, origCap, origRev := AdaptStandbyMax(), AdaptCap(), AdaptRevActive()
 	defer func() {

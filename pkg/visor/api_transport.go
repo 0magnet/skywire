@@ -270,15 +270,15 @@ func (v *Visor) SetMuxMode(mode string) error {
 // too (#4325).
 func (v *Visor) SetMuxCap(n int) error {
 	applied := preset.SetAdaptCap(n)
-	v.log.Infof("SetMuxCap: requested %d, applied %d (clamped to [1, standby])", n, applied)
+	v.log.Infof("SetMuxCap: requested %d, applied %d", n, applied)
 	return nil
 }
 
-// SetMuxWidth implements API, setting the idle floor of active download width, clamped to
-// [1, cap].
+// SetMuxWidth implements API, setting the idle floor of active download width, at least 1.
+// It raises the cap if needed.
 func (v *Visor) SetMuxWidth(n int) error {
 	applied := preset.SetAdaptRevActive(n)
-	v.log.Infof("SetMuxWidth: requested %d, applied %d (clamped to [1, cap])", n, applied)
+	v.log.Infof("SetMuxWidth: requested %d, applied %d", n, applied)
 	return nil
 }
 

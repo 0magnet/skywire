@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 )
@@ -244,13 +246,56 @@ func (rg *RouteGroup) shapeLegTarget() int {
 	return t
 }
 
-// shapeSpec is the mux.shape value in force for this group: the app's own
-// override when `route settings --app` set one, else the visor-wide value.
+// shapeSpec is the shape in force for this group. An explicit mux.shape, per app or
+// visor-wide, wins over the routing policy's session shape.
 func (rg *RouteGroup) shapeSpec() string {
 	if rg == nil {
 		return routersettings.ShapeAuto
 	}
-	return rg.knobs().Text(routersettings.MuxShape)
+	knob := rg.knobs().Text(routersettings.MuxShape)
+	if knob != "" && !strings.EqualFold(strings.TrimSpace(knob), routersettings.ShapeAuto) {
+		return knob
+	}
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	if rg.sessionShape != "" {
+		return rg.sessionShape
+	}
+	return routersettings.ShapeAuto
+}
+
+// setSessionShape records the routing policy's shape for this tunnel's session. Legs past
+// the first are then warm spares, so one leg carries.
+func (rg *RouteGroup) setSessionShape(shape string) {
+	if _, err := parseShape(shape); err != nil {
+		rg.logger.WithError(err).Warnf("Ignoring the routing policy's session shape %q", shape)
+		return
+	}
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	rg.sessionShape = shape
+	rg.standbyNewLegs = true
+	if rg.mux != nil {
+		rg.mux.SetStandbyNewLegs(true)
+	}
+}
+
+// parkSpareLeg parks a leg just taken from the pool when the policy's shape wants spares.
+func (rg *RouteGroup) parkSpareLeg(id uuid.UUID) {
+	rg.mu.Lock()
+	spares := rg.sessionShape != ""
+	rg.mu.Unlock()
+	if !spares {
+		return
+	}
+	idx, tp, ok := rg.setLegStandbyByID(id, true)
+	if !ok {
+		return
+	}
+	rg.sendLegStateByID(id, true)
+	rg.resendHeldOn([]uuid.UUID{id}, "spare")
+	rg.noteLegEvent(MuxEventLegParked, "session shape: one leg carries, this one is its warm spare",
+		MuxByAdaptive, idx, rg.legCount(), tp, nil)
 }
 
 // shapeInputOf collects what a group contributes to its session's shape.

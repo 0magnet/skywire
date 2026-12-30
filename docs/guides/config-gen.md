@@ -243,7 +243,7 @@ set. Uncomment a line to use it.
 | `REGTIMEOUT` | `'10m'` | Public visor registration timeout (default 10m) |
 | `MAXTRANSPORTS` | `2048` | Public visor only: stop advertising in service discovery while this visor serves more than N distinct peers (default 2048). A soft limit: it counts peers, not transports, and closes nothing. |
 | `MUXROUTES` | `0` | Number of parallel mux routes per connection (default 0) |
-| `POLICYPERDIAL` | `''` | Per-dial routing policy: preset:&lt;name&gt; (e.g. preset:adaptive), @/path/policy.star, @/path/policy.wasm, inline Starlark, or empty |
+| `POLICYPERDIAL` | `'preset:adaptive'` | Per-dial routing policy: preset:&lt;name&gt;, none, @/path/policy.star, @/path/policy.wasm or inline Starlark (default preset:adaptive) |
 
 ### Auto-Update (skywire-autoupdate package)
 

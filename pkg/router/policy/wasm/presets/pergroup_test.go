@@ -1,5 +1,3 @@
-//go:build !tinygo
-
 package presets
 
 import (
@@ -8,13 +6,11 @@ import (
 	"testing"
 
 	"github.com/skycoin/skywire/pkg/router/policy"
-	"github.com/skycoin/skywire/pkg/router/policy/preset"
-	policywasm "github.com/skycoin/skywire/pkg/router/policy/wasm"
 )
 
-// TestTickPerRouteGroup_Wazero checks the bundle keys state per group (ctx.local_port) and
-// matches per-group native Engines.
-func TestTickPerRouteGroup_Wazero(t *testing.T) {
+// TestTickPerRouteGroup checks an engine keeps state per group (ctx.local_port), so a healthy
+// group does not reset the bad-primary streak of another.
+func TestTickPerRouteGroup(t *testing.T) {
 	pair := func(tid0 string, lat0 int, tid1 string, lat1 int) []policy.LegInfo {
 		return []policy.LegInfo{
 			{Index: 0, TransportID: tid0, Kind: "swtr", LatencyMs: lat0, Alive: true},
@@ -23,42 +19,39 @@ func TestTickPerRouteGroup_Wazero(t *testing.T) {
 	}
 	ctxA := policy.RoutingContext{App: "skysocks-client", PeerPK: "02aa", Port: 3, LocalPort: 49283}
 	ctxB := policy.RoutingContext{App: "skysocks-client", PeerPK: "02aa", Port: 3, LocalPort: 49284}
-
-	type step struct {
-		ctx  policy.RoutingContext
-		legs []policy.LegInfo
-	}
-	var steps []step
-	// Group A has a bad primary to swap out and B is healthy. A shared Engine would let B reset
-	// A's streak.
-	for range 6 {
-		steps = append(steps, step{ctxA, pair("a0", 3000, "a1", 40)}, step{ctxB, pair("b0", 40, "b1", 45)})
-	}
-
-	l, err := policywasm.NewLoaderBytes("adaptive", Bundle(), policywasm.WithPreset("adaptive"))
-	if err != nil {
-		t.Fatalf("NewLoaderBytes: %v", err)
-	}
-	defer l.Close() //nolint:errcheck
-
-	var perGroup preset.Engines
-	shared := preset.New()
-	differs := false
-	for i, s := range steps {
-		wz, err := l.OnTick(context.Background(), s.ctx, s.legs)
+	// Run with only group A, with A and B apart, and with both under one key.
+	run := func(b *policy.RoutingContext) []policy.RotationAction {
+		e, err := NewEngine("adaptive")
 		if err != nil {
-			t.Fatalf("step %d: wazero OnTick: %v", i, err)
+			t.Fatal(err)
 		}
-		pl := toPresetLegs(s.legs)
-		want := perGroup.For(preset.GroupKey(s.ctx.PeerPK, s.ctx.Port, s.ctx.LocalPort)).OnTick("adaptive", pl)
-		if got, w := actFromPolicy(wz), actFromPreset(want); !reflect.DeepEqual(got, w) {
-			t.Fatalf("step %d (local port %d): wazero %+v, per-group native %+v", i, s.ctx.LocalPort, got, w)
+		var out []policy.RotationAction
+		for range 6 {
+			act, err := e.OnTick(context.Background(), ctxA, pair("a0", 3000, "a1", 40))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, act)
+			if b == nil {
+				continue
+			}
+			if _, err := e.OnTick(context.Background(), *b, pair("b0", 40, "b1", 45)); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if old := shared.OnTick("adaptive", toPresetLegs(s.legs)); !reflect.DeepEqual(actFromPreset(old), actFromPreset(want)) {
-			differs = true
-		}
+		return out
 	}
-	if !differs {
-		t.Fatal("a shared Engine decided identically on this sequence, so it cannot tell per-group state from shared state")
+	alone := run(nil)
+	if got := run(&ctxB); !reflect.DeepEqual(got, alone) {
+		t.Fatalf("a second group changed the first one's actions: %+v, alone %+v", got, alone)
+	}
+	if got := run(&ctxA); reflect.DeepEqual(got, alone) {
+		t.Fatal("shared state acts the same here, so this sequence proves nothing")
+	}
+}
+
+func TestNewEngineRefusesUnknownPreset(t *testing.T) {
+	if _, err := NewEngine("nonsense"); err == nil {
+		t.Fatal("an unknown name must be an error")
 	}
 }

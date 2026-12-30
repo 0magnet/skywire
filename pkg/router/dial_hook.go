@@ -74,6 +74,9 @@ type DialAdjustment struct {
 	// Zero disables it.
 	RotationIntervalSeconds int
 
+	// SessionShape is the policy's RouteSpec.SessionShape. Only a pooled tunnel uses it.
+	SessionShape string
+
 	// AvoidDirect skips the direct transport and uses route setup. The policy layer sets it when
 	// a script asks for min_hops >= 2.
 	AvoidDirect bool
@@ -319,6 +322,9 @@ func applyAdjustment(opts *DialOptions, adj DialAdjustment) error {
 	}
 	if adj.RotationIntervalSeconds > 0 {
 		opts.RotationIntervalSeconds = adj.RotationIntervalSeconds
+	}
+	if adj.SessionShape != "" {
+		opts.SessionShape = adj.SessionShape
 	}
 	return nil
 }

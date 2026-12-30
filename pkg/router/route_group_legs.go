@@ -64,10 +64,35 @@ func (rg *RouteGroup) selfHealDegree(target int) int {
 	if target > 1 && !rg.poolWideningAllowed() {
 		return 1
 	}
-	if c := preset.AdaptCap(); target > c && appReportsTunnelRoles(rg.AppName()) {
+	if c := max(preset.AdaptCap(), pooledSelfHealMax); target > c && appReportsTunnelRoles(rg.AppName()) {
 		return c
 	}
 	return target
+}
+
+// pooledSelfHealMax bounds the legs self-heal may dial for one tunnel of a pooling app.
+const pooledSelfHealMax = 8
+
+// topUpBackoffMax is the longest pause between top-up dials of a group with no second path.
+const topUpBackoffMax = 30 * time.Minute
+
+// topUpDue reports whether the back-off allows a top-up dial at now.
+func (rg *RouteGroup) topUpDue(now time.Time) bool {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	return !now.Before(rg.topUpAt)
+}
+
+// noteTopUp doubles the pause after a dial that added no leg and clears it otherwise.
+func (rg *RouteGroup) noteTopUp(grew bool, now time.Time) {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	if grew {
+		rg.topUpWait, rg.topUpAt = 0, time.Time{}
+		return
+	}
+	rg.topUpWait = min(max(2*rg.topUpWait, rg.knobs().Duration(routersettings.LegLivenessInterval)), topUpBackoffMax)
+	rg.topUpAt = now.Add(rg.topUpWait)
 }
 
 // setSelfHealTarget updates only the self-heal degree. The rotation loop calls it each tick
@@ -132,7 +157,8 @@ func (rg *RouteGroup) topUpBelowTarget() {
 	if add == nil || target <= 1 || rg.isClosed() || !rg.poolWideningAllowed() || rg.poolOwnsRefill() {
 		return
 	}
-	if rg.aliveLegCount() >= target {
+	before := rg.aliveLegCount()
+	if before >= target || !rg.topUpDue(time.Now()) {
 		return
 	}
 	if !rg.healInFlight.CompareAndSwap(false, true) {
@@ -146,6 +172,7 @@ func (rg *RouteGroup) topUpBelowTarget() {
 				Debug("Mux self-heal: below target, retrying one replacement leg")
 		}
 		add(nil)
+		rg.noteTopUp(rg.aliveLegCount() > before, time.Now())
 	}()
 }
 

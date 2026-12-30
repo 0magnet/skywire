@@ -567,14 +567,6 @@ jobs:
       - name: Rebuild app-mux.wasm and run the policy runtime smoke test
         run: make test-wasm-policy
 
-      # Provenance gate for the COMMITTED routing-policy bundle.wasm: a native
-      # visor on a preset:* policy runs this blob via wazero, so a stale one
-      # ships different routing decisions than its source (#4325). This rebuilds
-      # it with the pinned TinyGo above and byte-compares against the committed
-      # copy. Pairs with the wazero<->native parity test (the semantic guard).
-      - name: Check the committed routing-policy bundle.wasm is not stale
-        run: make check-bundle-wasm
-
   # Redis-backed store tests. redis_store_test.go / redis_test.go live behind
   # //go:build !no_ci because they need a real Redis (redis://localhost:6379),
   # so the tag-free unit lanes (which run with -tags no_ci) skip them — leaving

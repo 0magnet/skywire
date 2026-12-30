@@ -192,16 +192,6 @@ func (l *Loader) OnLegChange(ctx context.Context, rctx policy.RoutingContext, le
 	return eval.OnLegChange(ctx, rctx, legs, change)
 }
 
-// SelfHealTarget forwards to the Evaluator, so runtime re-cap works. ok=false with no
-// evaluator or a non-adaptive preset.
-func (l *Loader) SelfHealTarget() (int, bool) {
-	eval := l.current.Load()
-	if eval == nil {
-		return 0, false
-	}
-	return eval.SelfHealTarget()
-}
-
 // Source returns the human-readable source identifier (file
 // path or "<noop>"). Used by callers for logging.
 func (l *Loader) Source() string { return l.source }
