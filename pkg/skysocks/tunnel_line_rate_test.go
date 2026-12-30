@@ -68,6 +68,7 @@ func TestPickLoneIndex(t *testing.T) {
 
 	// An unmeasured tunnel is tried, and a parked one never is.
 	require.Equal(t, 1, pickLoneIndex([]int{0, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, []float64{150, 480}, []float64{4 * testMB, 0}))
 	require.Equal(t, 1, pickLoneIndex([]int{-1, 0}, []float64{100, 300}, []float64{4 * testMB, 0}))
 }
 
@@ -76,16 +77,17 @@ func TestChooseSlowSwap(t *testing.T) {
 	fast := tunnelCandidate{rtt: 200, line: 4 * testMB}
 	mid := tunnelCandidate{rtt: 150, line: 2 * testMB}
 	untried := tunnelCandidate{rtt: 180}
-	hinted := tunnelCandidate{rtt: 190, prior: 3 * testMB}
+	near := tunnelCandidate{rtt: 160}
+	far := tunnelCandidate{rtt: 480}
 
-	slow, repl := chooseSlowSwap(active, []tunnelCandidate{mid, untried, hinted, fast})
+	slow, repl := chooseSlowSwap(active, []tunnelCandidate{mid, untried, near, fast})
 	require.InDelta(t, 1*testMB, slow.line, 1)
 	require.InDelta(t, 4*testMB, repl.line, 1, "a standby known to be fast goes first")
 
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{mid, untried, hinted})
-	require.InDelta(t, 3*testMB, repl.prior, 1, "then an untried one, the best hint first")
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{mid})
-	require.InDelta(t, 2*testMB, repl.line, 1, "then any that is clearly faster")
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid, untried, near})
+	require.InDelta(t, 160, repl.rtt, 0.1, "then the nearest untried one")
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid})
+	require.InDelta(t, 2*testMB, repl.line, 1, "then any that is clearly faster, and a far one is not worth a try")
 	_, repl = chooseSlowSwap(active, []tunnelCandidate{{rtt: 100, line: 1.2 * testMB}})
 	require.Nil(t, repl)
 

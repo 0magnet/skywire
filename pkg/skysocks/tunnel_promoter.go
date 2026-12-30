@@ -109,7 +109,6 @@ type tunnelCandidate struct {
 	gp      float64 // delivered goodput, bytes/s
 	gpOK    bool    // ...and whether that is a measurement at all
 	line    float64 // line rate, 0 if unmeasured
-	prior   float64 // capacity the hop transports suggest, 0 if unknown
 	streams int
 	moved   uint64 // bytes the tunnel moved since the previous promoter tick
 	// carrying means an open stream, outstanding work or more than tunnel.promote_quiet_bytes
@@ -350,7 +349,7 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 		c.tickBytes[s] = total
 		cand := tunnelCandidate{
 			s: s, rtt: rtt, gp: gp, gpOK: gpOK, streams: streams, moved: moved,
-			line: m.lineRateBps(now), prior: m.prior(),
+			line:       m.lineRateBps(now),
 			carrying:   streams > 0 || m.outstandingWork() > 0 || movedOver(moved, setTunnelPromoteQuietBytes()),
 			proven:     gpOK,
 			measuredAt: m.goodputAt(),

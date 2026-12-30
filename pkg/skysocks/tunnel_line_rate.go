@@ -19,6 +19,9 @@ const (
 	// lineRateSlowRatio is how far below the best active tunnel a slow one is. Parallel
 	// downloads share one access line, so a tunnel can look half as fast and be equal.
 	lineRateSlowRatio = 3.0
+	// lineRateFarRatio is how much longer than the best active round trip a standby's may be
+	// for it to be tried unmeasured. TCP over a lossy path slows down with the round trip.
+	lineRateFarRatio = 2.0
 	// lonePickBytes is the transfer a lone stream is assumed to be when it is placed.
 	lonePickBytes = 512 << 10
 )
@@ -85,12 +88,12 @@ func (c *Client) sampleLineRates(now time.Time) {
 }
 
 // pickLoneIndex returns the tunnel expected to finish a lone transfer first, or -1 without
-// any ping. An unmeasured one is credited the best rate, so it gets measured.
+// any ping. An unmeasured one is credited the best rate, less if it is farther away.
 func pickLoneIndex(counts []int, rtts, rates []float64) int {
-	best := 0.0
+	best, near := 0.0, math.Inf(1)
 	for i, n := range counts {
-		if n >= 0 {
-			best = max(best, rates[i])
+		if n >= 0 && rtts[i] > 0 {
+			best, near = max(best, rates[i]), min(near, rtts[i])
 		}
 	}
 	idx, bestMs, bestN := -1, math.Inf(1), 0
@@ -102,7 +105,7 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 		if best > 0 {
 			rate := rates[i]
 			if rate <= 0 {
-				rate = best
+				rate = best * near / rtts[i]
 			}
 			ms += lonePickBytes / rate * 1000
 		}
@@ -115,11 +118,14 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 }
 
 // chooseSlowSwap replaces an idle active tunnel that is clearly slower than the best one. It
-// takes a standby known to be fast, else an untried one, else any that is faster.
+// takes a standby known to be fast, else the nearest untried one, else any that is faster.
 func chooseSlowSwap(active, standby []tunnelCandidate) (slow, repl *tunnelCandidate) {
-	top := 0.0
+	top, near := 0.0, math.Inf(1)
 	for i := range active {
 		top = max(top, active[i].line)
+		if active[i].rtt > 0 {
+			near = min(near, active[i].rtt)
+		}
 		if active[i].carrying || active[i].line <= 0 {
 			continue
 		}
@@ -139,7 +145,7 @@ func chooseSlowSwap(active, standby []tunnelCandidate) (slow, repl *tunnelCandid
 			if known == nil || sb.line > known.line {
 				known = sb
 			}
-		case untried == nil || sb.prior > untried.prior || (sb.prior == untried.prior && sb.rtt < untried.rtt):
+		case sb.rtt <= lineRateFarRatio*near && (untried == nil || sb.rtt < untried.rtt):
 			untried = sb
 		}
 	}
