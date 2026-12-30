@@ -111,6 +111,43 @@ func shapeOf(rigs []*emuRig) string {
 	return newShape(legs).String()
 }
 
+// shapeAppStep does the app's half, as the client's reconcileActiveSet does: it promotes
+// one of its own standbys, or parks one idle tunnel.
+func shapeAppStep(rigs []*emuRig, now time.Time) {
+	active, pool := shapeSession0(rigs)
+	if len(active) == 0 {
+		return
+	}
+	target, source := shapeTarget(active[0].shapeSpec(), nil)
+	if source != shapeSourceKnob || active[0].knobs().Bool(routersettings.MuxShapeHold) {
+		return
+	}
+	if len(active) > target.Tunnels() {
+		var victim *RouteGroup
+		for _, rg := range active {
+			if !rg.shapeBusy(now) && (victim == nil || rg.desc.SrcPort() > victim.desc.SrcPort()) {
+				victim = rg
+			}
+		}
+		if victim != nil {
+			victim.SetTunnelRole(tunnelRoleStandby)
+		}
+		return
+	}
+	if len(active) < target.Tunnels() {
+		held := make(map[uuid.UUID]struct{})
+		for _, rg := range active {
+			noteHeldFirstHops(rg, held)
+		}
+		for _, p := range poolCandidates(nil, pool, held) {
+			if !p.rg.legReserve {
+				p.rg.SetTunnelRole(tunnelRoleActive)
+				return
+			}
+		}
+	}
+}
+
 // composeTo2x2 is the starting state every shape test shares: the first two
 // tunnels each take one chain out of the pool, by re-home, with no dial.
 func composeTo2x2(t *testing.T, rigs []*emuRig) {
@@ -133,6 +170,7 @@ func driveShape(t *testing.T, rigs []*emuRig, spec, want string) int {
 		active, pool := shapeSession0(rigs)
 		before := shapeOf(rigs)
 		poolArbiterRound(active, pool, now, nil)
+		shapeAppStep(rigs, now)
 		if shapeOf(rigs) != before {
 			moves++
 		}

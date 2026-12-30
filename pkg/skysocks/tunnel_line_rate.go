@@ -1,0 +1,155 @@
+// Package skysocks pkg/skysocks/tunnel_line_rate.go c4-app-proxy
+//
+// The line rate is the download speed a tunnel reaches with any traffic, HTTPS included.
+package skysocks
+
+import (
+	"math"
+	"time"
+)
+
+const (
+	lineRateInterval = time.Second
+	// lineRateAlpha lowers the estimate once a transfer has run lineRateRun samples. A page
+	// load is shorter than that and says nothing about how fast the tunnel could be.
+	lineRateAlpha = 0.1
+	lineRateRun   = 3
+	// lineRateFresh is how long an idle tunnel keeps its estimate.
+	lineRateFresh = 30 * time.Minute
+	// lineRateSlowRatio is how far below the best active tunnel a slow one is. Parallel
+	// downloads share one access line, so a tunnel can look half as fast and be equal.
+	lineRateSlowRatio = 3.0
+	// lonePickBytes is the transfer a lone stream is assumed to be when it is placed.
+	lonePickBytes = 512 << 10
+)
+
+// lineRate is one tunnel's estimate. tunnelMeter.mu guards it.
+type lineRate struct {
+	bps    float64
+	at     time.Time // last sample that carried
+	lastAt time.Time
+	lastRx uint64
+	run    int // samples in a row that carried
+}
+
+// sample folds in the bytes received since the last call.
+func (l *lineRate) sample(now time.Time, rx uint64, idleBps float64) {
+	dt := now.Sub(l.lastAt).Seconds()
+	first := l.lastAt.IsZero()
+	moved := rx - l.lastRx
+	l.lastAt, l.lastRx = now, rx
+	if first || dt <= 0 {
+		return
+	}
+	bps := float64(moved) / dt
+	if bps < idleBps {
+		l.run = 0
+		return
+	}
+	l.run++
+	l.at = now
+	switch {
+	case bps > l.bps:
+		l.bps = bps
+	case l.run >= lineRateRun:
+		l.bps += lineRateAlpha * (bps - l.bps)
+	}
+}
+
+// sampleLineRate is called for every tunnel once per lineRateInterval.
+func (m *tunnelMeter) sampleLineRate(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.line.sample(now, m.rx.Load(), float64(setTunnelPromoteIdleBps()))
+}
+
+// lineRateBps is the estimate in bytes/s, 0 when the tunnel has carried nothing lately.
+func (m *tunnelMeter) lineRateBps(now time.Time) float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.line.at.IsZero() || now.Sub(m.line.at) > lineRateFresh {
+		return 0
+	}
+	return m.line.bps
+}
+
+// sampleLineRates samples every live tunnel.
+func (c *Client) sampleLineRates(now time.Time) {
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
+	for _, s := range c.sessions {
+		if m := c.recvStamp[s]; m != nil && !s.IsClosed() {
+			m.sampleLineRate(now)
+		}
+	}
+}
+
+// pickLoneIndex returns the tunnel expected to finish a lone transfer first, or -1 without
+// any ping. An unmeasured one is credited the best rate, so it gets measured.
+func pickLoneIndex(counts []int, rtts, rates []float64) int {
+	best := 0.0
+	for i, n := range counts {
+		if n >= 0 {
+			best = max(best, rates[i])
+		}
+	}
+	idx, bestMs, bestN := -1, math.Inf(1), 0
+	for i, n := range counts {
+		if n < 0 || rtts[i] <= 0 {
+			continue
+		}
+		ms := rtts[i]
+		if best > 0 {
+			rate := rates[i]
+			if rate <= 0 {
+				rate = best
+			}
+			ms += lonePickBytes / rate * 1000
+		}
+		ms *= float64(n + 1)
+		if ms < bestMs || (ms == bestMs && n < bestN) {
+			idx, bestMs, bestN = i, ms, n
+		}
+	}
+	return idx
+}
+
+// chooseSlowSwap replaces an idle active tunnel that is clearly slower than the best one. It
+// takes a standby known to be fast, else an untried one, else any that is faster.
+func chooseSlowSwap(active, standby []tunnelCandidate) (slow, repl *tunnelCandidate) {
+	top := 0.0
+	for i := range active {
+		top = max(top, active[i].line)
+		if active[i].carrying || active[i].line <= 0 {
+			continue
+		}
+		if slow == nil || active[i].line < slow.line {
+			slow = &active[i]
+		}
+	}
+	if slow == nil || slow.line*lineRateSlowRatio > top {
+		return nil, nil
+	}
+	var known, untried *tunnelCandidate
+	for i := range standby {
+		sb := &standby[i]
+		switch {
+		case sb.carrying || sb.rtt <= 0:
+		case sb.line > 0:
+			if known == nil || sb.line > known.line {
+				known = sb
+			}
+		case untried == nil || sb.prior > untried.prior || (sb.prior == untried.prior && sb.rtt < untried.rtt):
+			untried = sb
+		}
+	}
+	switch {
+	case known != nil && known.line*2 >= top:
+		return slow, known
+	case untried != nil:
+		return slow, untried
+	case known != nil && known.line >= setTunnelPromoteGoodputMargin()*slow.line:
+		return slow, known
+	}
+	return nil, nil
+}

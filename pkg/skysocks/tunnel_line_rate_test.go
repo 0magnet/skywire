@@ -1,0 +1,120 @@
+// Package skysocks pkg/skysocks/tunnel_line_rate_test.go c4-app-proxy
+package skysocks
+
+import (
+	"testing"
+	"time"
+
+	"github.com/0magnet/yamux"
+	"github.com/stretchr/testify/require"
+)
+
+const testMB = 1e6
+
+// feedLineRate samples l once a second with the given rates and returns the time after them.
+func feedLineRate(l *lineRate, now time.Time, rates ...float64) time.Time {
+	for _, r := range rates {
+		now = now.Add(time.Second)
+		l.sample(now, l.lastRx+uint64(r), 64<<10)
+	}
+	return now
+}
+
+func TestLineRateSample(t *testing.T) {
+	var l lineRate
+	now := time.Now()
+	l.sample(now, 0, 64<<10)
+	now = feedLineRate(&l, now, 1*testMB, 4*testMB)
+	require.InDelta(t, 4*testMB, l.bps, 1)
+
+	// Open but idle connections and short page loads leave the estimate alone.
+	now = feedLineRate(&l, now, 0, 0, 0, 0, 0.1*testMB, 0, 0.1*testMB, 0.1*testMB, 0)
+	require.InDelta(t, 4*testMB, l.bps, 1)
+
+	// A long transfer that stays slow lowers it.
+	for range 40 {
+		now = feedLineRate(&l, now, 0.5*testMB)
+	}
+	require.Less(t, l.bps, 0.7*testMB)
+}
+
+func TestLineRateExpires(t *testing.T) {
+	m := new(tunnelMeter)
+	now := time.Now()
+	m.sampleLineRate(now)
+	require.Zero(t, m.lineRateBps(now))
+	m.rx.Add(2 * testMB)
+	now = now.Add(time.Second)
+	m.sampleLineRate(now)
+	require.InDelta(t, 2*testMB, m.lineRateBps(now), 1)
+	require.Zero(t, m.lineRateBps(now.Add(lineRateFresh+time.Second)))
+}
+
+func TestPickLoneIndex(t *testing.T) {
+	rtts := []float64{140, 150, 145, 160}
+	none := []float64{0, 0, 0, 0}
+	// Without a measurement the round trip decides, as before.
+	require.Equal(t, 0, pickLoneIndex([]int{0, 0, 0, 0}, rtts, none))
+	require.Equal(t, 2, pickLoneIndex([]int{1, 0, 0, 0}, rtts, none))
+	require.Equal(t, -1, pickLoneIndex([]int{0, 0}, []float64{0, 0}, []float64{1, 1}))
+
+	// Four downloads at once: none lands on the 1 MB/s tunnel, a fast one gets two.
+	rates := []float64{5 * testMB, 4 * testMB, 0.8 * testMB, 5 * testMB}
+	counts := []int{0, 0, 0, 0}
+	for range 4 {
+		counts[pickLoneIndex(counts, rtts, rates)]++
+	}
+	require.Equal(t, []int{2, 1, 0, 1}, counts)
+
+	// An unmeasured tunnel is tried, and a parked one never is.
+	require.Equal(t, 1, pickLoneIndex([]int{0, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	require.Equal(t, 1, pickLoneIndex([]int{-1, 0}, []float64{100, 300}, []float64{4 * testMB, 0}))
+}
+
+func TestChooseSlowSwap(t *testing.T) {
+	active := []tunnelCandidate{{rtt: 140, line: 5 * testMB}, {rtt: 141, line: 1 * testMB}, {rtt: 142, line: 2 * testMB}}
+	fast := tunnelCandidate{rtt: 200, line: 4 * testMB}
+	mid := tunnelCandidate{rtt: 150, line: 2 * testMB}
+	untried := tunnelCandidate{rtt: 180}
+	hinted := tunnelCandidate{rtt: 190, prior: 3 * testMB}
+
+	slow, repl := chooseSlowSwap(active, []tunnelCandidate{mid, untried, hinted, fast})
+	require.InDelta(t, 1*testMB, slow.line, 1)
+	require.InDelta(t, 4*testMB, repl.line, 1, "a standby known to be fast goes first")
+
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{mid, untried, hinted})
+	require.InDelta(t, 3*testMB, repl.prior, 1, "then an untried one, the best hint first")
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{mid})
+	require.InDelta(t, 2*testMB, repl.line, 1, "then any that is clearly faster")
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{{rtt: 100, line: 1.2 * testMB}})
+	require.Nil(t, repl)
+
+	active[1].carrying = true
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{fast})
+	require.Nil(t, repl, "a tunnel in use is left alone, and 2 of 5 MB/s is not clearly slow")
+}
+
+// TestChooseSwapKeepsAMeasuredTunnel checks that ping time alone never parks a tunnel whose
+// speed is known, and that it does not shield an unmeasured one.
+func TestChooseSwapKeepsAMeasuredTunnel(t *testing.T) {
+	standby := []tunnelCandidate{{rtt: 100}}
+	worst, _, _ := chooseSwap([]tunnelCandidate{{rtt: 200, line: 4 * testMB}}, standby)
+	require.Nil(t, worst)
+	worst, _, _ = chooseSwap([]tunnelCandidate{{rtt: 400, line: 4 * testMB}, {rtt: 200}}, standby)
+	require.NotNil(t, worst)
+	require.InDelta(t, 200, worst.rtt, 0.1)
+}
+
+// TestPromoteClockFollowsTheActiveTunnel checks standbys that take turns being the best do
+// not restart the hold, which kept an unused tunnel active for good.
+func TestPromoteClockFollowsTheActiveTunnel(t *testing.T) {
+	c := new(Client)
+	worst, other := new(yamux.Session), new(yamux.Session)
+	now := time.Now()
+	_, held := c.notePromoteCandidate(worst, now)
+	require.False(t, held)
+	_, held = c.notePromoteCandidate(worst, now.Add(setTunnelPromoteHold()))
+	require.True(t, held)
+	_, held = c.notePromoteCandidate(other, now.Add(setTunnelPromoteHold()))
+	require.False(t, held, "another active tunnel starts its own hold")
+}

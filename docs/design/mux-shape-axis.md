@@ -78,6 +78,11 @@ The value is a **target**, never an assertion. Convergence obeys:
 - **I8** `pool.freeze` and `tunnel.freeze_active` (`pkg/skysocks/settings.go`)
   freeze shape convergence too. An operator hold outranks the target.
 
+Since 2026-12-30 the app alone changes k. The router used to promote and park
+tunnels too, and when both sides parked their own choice a session could end
+with no active tunnel in the router's view. The router now moves only legs, and
+a tunnel the app parks gives its extra legs back to the pool.
+
 ## 3. The `auto` policy
 
 `auto` is today's behaviour, restated as a shape:
@@ -103,6 +108,13 @@ What happens to the existing knobs:
 | `pool.min_standby`, `pool.leg_interval`, `pool.leg_release`, `pool.allow_duplicate_route` | unchanged | unchanged — these govern *how* it converges, not *what to* |
 
 Nothing is removed. An operator who never touches `mux.shape` sees no change.
+
+Since 2026-12-30 a routing policy can name a shape too, in the `session_shape`
+of its decision. `preset:adaptive`, the default policy, asks for `4x2`. An
+explicit `mux.shape` wins over it, and `auto` means the policy's shape if there
+is one. Under a policy shape only one leg of a tunnel sends, and the others are
+spares. The status reports both as an explicit shape, with the source
+`mux.shape`, because clients read that word.
 
 ## 4. Observability
 

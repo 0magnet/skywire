@@ -351,6 +351,7 @@ type tunnelMeter struct {
 	// priorBps is the capacity expected from the hop transports (tunnelPriorBps), used only
 	// until measured, so an unmeasured standby is not credited the best capacity.
 	priorBps float64
+	line     lineRate // tunnel_line_rate.go
 	// snubC is closed while the tunnel is snubbed and replaced on un-snub, so chunks can select
 	// on it. Guarded by mu.
 	snubC chan struct{}
@@ -1470,6 +1471,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	fresh := make([]bool, len(c.sessions))
 	rtts := make([]float64, len(c.sessions))
 	rttOK := make([]bool, len(c.sessions))
+	rates := make([]float64, len(c.sessions))
 	best := 0.0
 	anyBusy := false
 	// Benched and standby tunnels are skipped unless no other live one exists. The exception is
@@ -1517,26 +1519,16 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 				best = caps[i]
 			}
 			rtts[i], rttOK[i] = m.rtt()
+			rates[i] = m.lineRateBps(now)
 		}
 	}
 	if dir == pickAny {
-		// Lowest rtt x (streams+1) wins, unmeasured last, ties to fewer streams. Without any ping,
-		// leastLoaded decides.
-		idx := -1
-		bestRTT := 0.0
-		for i, n := range counts {
-			if n < 0 || !rttOK[i] {
-				continue
-			}
-			score := rtts[i] * float64(n+1)
-			if idx == -1 || score < bestRTT || (score == bestRTT && n < counts[idx]) {
-				idx, bestRTT = i, score
-			}
-		}
-		if idx >= 0 {
+		// The soonest expected finish wins. Without any ping, leastLoaded decides.
+		if idx := pickLoneIndex(counts, rtts, rates); idx >= 0 {
 			return c.sessions[idx]
 		}
-		if idx = leastLoaded(counts); idx < 0 {
+		idx := leastLoaded(counts)
+		if idx < 0 {
 			return nil
 		}
 		return c.sessions[idx]
@@ -1843,6 +1835,9 @@ func (c *Client) sessionKeepAliveLoop() {
 	snubTicker := time.NewTicker(snubTick())
 	defer snubTicker.Stop()
 
+	lineTicker := time.NewTicker(lineRateInterval)
+	defer lineTicker.Stop()
+
 	type probeResult struct {
 		s   *yamux.Session
 		ok  bool
@@ -1912,6 +1907,8 @@ func (c *Client) sessionKeepAliveLoop() {
 					}
 				}(s)
 			}
+		case now := <-lineTicker.C:
+			c.sampleLineRates(now)
 		case s := <-rttDoneC:
 			delete(rttInFlight, s)
 		case <-poolTicker.C:

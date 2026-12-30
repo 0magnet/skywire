@@ -38,6 +38,7 @@ func TestSessionShapeKeepsOneLegPerTunnel(t *testing.T) {
 		}
 		active, pool := shapeSession0(rigs)
 		poolArbiterRound(active, pool, now, nil)
+		shapeAppStep(rigs, now)
 		now = now.Add(10 * time.Second)
 		time.Sleep(20 * time.Millisecond)
 	}

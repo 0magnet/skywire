@@ -13,6 +13,9 @@ active set, never reap the pool**.
 
 ## A. Current state
 
+This section describes September 2026. Since 2026-12-30 the adaptive preset is
+the default and holds one sending leg and one spare (widths 1, 1 and 1).
+
 ### A1 — packet-level (legs inside one route group): the pool exists and is OFF for the shipping proxy
 
 | thing | where | value / behaviour |

@@ -87,39 +87,20 @@ func TestShedLegsForStandbyReturnsChainsToThePool(t *testing.T) {
 	}
 }
 
-// TestParkOfAWideTunnelConservesChains checks the converger decomposes to one leg before
-// parking (I6), one move at a time (I5).
+// TestParkOfAWideTunnelConservesChains checks that a tunnel the app parks gives its legs
+// back to the pool, and that the session still reaches the shape.
 func TestParkOfAWideTunnelConservesChains(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
 	rigs := shapeEmuRig(t, 2, 6)
 	composeTo2x2(t, rigs)
 	budget, tps := shapeChainBudget(rigs)
 
-	require.NoError(t, routersettings.SetApp(shapeEmuApp, routersettings.MuxShape.Name(), "1x4"))
-	now := time.Now()
-	seen := map[string]bool{}
-	for i := 0; i < 20 && shapeOf(rigs) != "1x4"; i++ {
-		active, pool := shapeSession0(rigs)
-		before := shapeOf(rigs)
-		poolArbiterRound(active, pool, now, nil)
-		if s := shapeOf(rigs); s != before {
-			seen[before+"->"+s] = true
-			// I6: a tunnel never reaches zero legs on the way.
-			for _, rg := range active {
-				if rg.TunnelRole() == tunnelRoleActive {
-					require.GreaterOrEqual(t, rg.aliveLegCount(), 1, "a tunnel must never reach zero legs")
-				}
-			}
-		}
-		now = now.Add(10 * time.Second)
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.Equal(t, "1x4", shapeOf(rigs))
-	require.True(t, seen["2x2->2,1"], "the victim must be DECOMPOSED before it is parked, not parked wide: saw %v", seen)
-	require.True(t, seen["2,1->1x2"], "and parked only once it is down to its last leg: saw %v", seen)
-
-	after, afterTps := shapeChainBudget(rigs)
-	require.Equal(t, budget, after, "the whole demotion must conserve the chain budget")
+	driveShape(t, rigs, "1x4", "1x4")
+	require.Eventually(t, func() bool {
+		n, _ := shapeChainBudget(rigs)
+		return n == budget
+	}, 5*time.Second, 20*time.Millisecond, "the whole demotion must conserve the chain budget")
+	_, afterTps := shapeChainBudget(rigs)
 	require.Equal(t, tps, afterTps, "and close nothing")
 }
 
@@ -209,34 +190,19 @@ func TestShapeStepHoldsUnderShapeHold(t *testing.T) {
 	require.NotEqual(t, before, shapeOf(rigs), "the move the hold was deferring")
 }
 
-// TestShapeStepNeverPromotesALegReserve checks that a split-off group, which has no app
-// session, is never promoted.
-func TestShapeStepNeverPromotesALegReserve(t *testing.T) {
+// TestShapeStepLeavesTheTunnelCountToTheApp checks the router changes no role. Two sides
+// that each park their own choice leave the router with no active tunnel at all.
+func TestShapeStepLeavesTheTunnelCountToTheApp(t *testing.T) {
 	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
-	rigs := shapeEmuRig(t, 1, 6)
-	require.NoError(t, routersettings.SetApp(shapeEmuApp, routersettings.MuxShape.Name(), "2x1"))
-
-	active, pool := shapeSession0(rigs)
-	for _, s := range pool {
-		s.legReserve = true
-	}
-	require.Equal(t, shapeVerdictHeld, shapeStep(active, pool, time.Now(), nil),
-		"a pool of leg reserves has nothing the app could use as a tunnel")
-	require.Equal(t, "1x1", shapeOf(rigs))
-
-	// Three of the app's own standby groups: enough to promote one and still
-	// leave pool.min_standby.
-	owned := map[*RouteGroup]bool{pool[1]: true, pool[3]: true, pool[5]: true}
-	for s := range owned {
-		s.legReserve = false
-	}
-	require.Equal(t, shapeVerdictMoved, shapeStep(active, pool, time.Now(), nil))
-	promoted := 0
-	for i, s := range pool {
-		if s.TunnelRole() == tunnelRoleActive {
-			promoted++
-			require.True(t, owned[s], "pool[%d] was promoted but is a leg reserve", i)
+	rigs := shapeEmuRig(t, 2, 6)
+	for _, spec := range []string{"1x1", "4x1"} {
+		require.NoError(t, routersettings.SetApp(shapeEmuApp, routersettings.MuxShape.Name(), spec))
+		now := time.Now()
+		for range 10 {
+			active, pool := shapeSession0(rigs)
+			require.Equal(t, shapeVerdictHeld, shapeStep(active, pool, now, nil))
+			now = now.Add(10 * time.Second)
 		}
+		require.Equal(t, "2x1", shapeOf(rigs), "the router changed the count for %s", spec)
 	}
-	require.Equal(t, 1, promoted)
 }

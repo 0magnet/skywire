@@ -108,6 +108,8 @@ type tunnelCandidate struct {
 	rtt     float64
 	gp      float64 // delivered goodput, bytes/s
 	gpOK    bool    // ...and whether that is a measurement at all
+	line    float64 // line rate, 0 if unmeasured
+	prior   float64 // capacity the hop transports suggest, 0 if unknown
 	streams int
 	moved   uint64 // bytes the tunnel moved since the previous promoter tick
 	// carrying means an open stream, outstanding work or more than tunnel.promote_quiet_bytes
@@ -122,12 +124,15 @@ type tunnelCandidate struct {
 // productive reports whether the tunnel has been MEASURED delivering real
 // throughput — the state in which RTT alone may never park it.
 func (t tunnelCandidate) productive() bool {
-	return t.gpOK && t.gp >= float64(setTunnelPromoteIdleBps())
+	return t.line > 0 || (t.gpOK && t.gp >= float64(setTunnelPromoteIdleBps()))
 }
 
-// weakerThan ranks actives for demotion. Unmeasured counts as zero goodput, and a tie at
-// zero goes to the longer round trip.
+// weakerThan ranks actives for demotion. Without a line rate comes first, then the lower
+// goodput (unmeasured is zero), then the longer round trip.
 func (t tunnelCandidate) weakerThan(o tunnelCandidate) bool {
+	if (t.line > 0) != (o.line > 0) {
+		return t.line <= 0
+	}
 	a, b := 0.0, 0.0
 	if t.gpOK {
 		a = t.gp
@@ -260,7 +265,11 @@ func (c *Client) maybePromote() {
 		return
 	}
 
-	worst, best, byGoodput := chooseSwap(active, standby)
+	worst, best := chooseSlowSwap(active, standby)
+	slow, byGoodput := worst != nil, false
+	if !slow {
+		worst, best, byGoodput = chooseSwap(active, standby)
+	}
 	if worst == nil || best == nil {
 		// Nobody qualifies this tick, so nobody keeps a clock: an advantage
 		// that lapses starts its hold again from zero.
@@ -269,13 +278,17 @@ func (c *Client) maybePromote() {
 		return
 	}
 
-	since, held := c.notePromoteCandidate(best.s, now)
+	since, held := c.notePromoteCandidate(worst.s, now)
 	if !held {
 		c.armAudition(now, active, standby)
 		return
 	}
 
 	reason := swapReason(worst, best, byGoodput, since)
+	if slow {
+		reason = fmt.Sprintf("promoter: the active tunnel is slow (%s); trying a standby (%s, rtt %.0fms)",
+			bpsText(worst.line, true), bpsText(best.line, best.line > 0), best.rtt)
+	}
 	if tunnelFreezeActive() {
 		// tunnel.freeze_active suppresses only this swap (failover still runs). The event records
 		// that one qualified, so `mux info` shows what was held back.
@@ -337,6 +350,7 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 		c.tickBytes[s] = total
 		cand := tunnelCandidate{
 			s: s, rtt: rtt, gp: gp, gpOK: gpOK, streams: streams, moved: moved,
+			line: m.lineRateBps(now), prior: m.prior(),
 			carrying:   streams > 0 || m.outstandingWork() > 0 || movedOver(moved, setTunnelPromoteQuietBytes()),
 			proven:     gpOK,
 			measuredAt: m.goodputAt(),
@@ -359,8 +373,8 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 	return active, standby
 }
 
-// notePromoteCandidate extends s's qualifying clock and drops any other's, so tunnels
-// taking turns beating the active one never accumulate a hold.
+// notePromoteCandidate extends the clock of the active tunnel s that some standby beats, and
+// drops any other's. Keyed by the standby, a pool of similar ones would never swap.
 func (c *Client) notePromoteCandidate(s *yamux.Session, now time.Time) (since time.Duration, held bool) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()

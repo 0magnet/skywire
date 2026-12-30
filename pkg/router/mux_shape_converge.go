@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -176,70 +175,42 @@ func (c *shapeConverge) widest() []*RouteGroup {
 	return out
 }
 
-// move makes at most one move. A session short of tunnels takes back extra legs before
-// promoting, so the pool is not drained.
+// move makes at most one move, and only to leg widths. The app owns the tunnel count, since
+// only it can put streams on a tunnel, and SetTunnelRole gives a parked tunnel's legs back.
 func (c *shapeConverge) move() bool {
 	from := c.current()
 	order := c.widest()
 	kCur, kTgt := len(order), c.target.Tunnels()
 
-	switch {
-	case kCur > kTgt:
-		// Too many tunnels. Take the narrowest idle one, never a carrying one (I7).
-		victim := c.parkVictim(order)
-		if victim == nil {
-			c.blocked(from, "no idle tunnel to park; every extra tunnel is carrying (I7)")
-			return false
-		}
-		if victim.aliveLegCount() > 1 {
-			// I6: a tunnel is decomposed to ONE leg before it is parked, so a
-			// demotion never destroys a chain.
-			return c.decompose(victim, from, "making room to park it")
-		}
-		return c.park(victim, from)
-
-	case kCur < kTgt:
-		// Too few tunnels. Free a chain from any over-wide tunnel before using the pool, to keep
-		// I1's reserve.
+	if kCur > kTgt {
+		c.blocked(from, "waiting for the app to park a tunnel")
+		return false
+	}
+	if kCur < kTgt {
+		// Free a chain from any over-wide tunnel, so the app has one more to promote.
 		for _, g := range c.overWide(order) {
 			if c.decompose(g, from, "freeing a chain for the tunnel the target still wants") {
 				return true
 			}
 		}
-		return c.promote(from)
-
-	default:
-		// Wrong widths. A declined move falls through to the next mismatch.
-		for i, g := range order {
-			have, want := g.aliveLegCount(), c.target.Legs[i]
-			switch {
-			case have > want:
-				if c.decompose(g, from, fmt.Sprintf("tunnel :%d holds %d legs, the target wants %d", g.desc.SrcPort(), have, want)) {
-					return true
-				}
-			case have < want:
-				if c.compose(g, from, fmt.Sprintf("tunnel :%d holds %d legs, the target wants %d", g.desc.SrcPort(), have, want)) {
-					return true
-				}
+		c.blocked(from, "waiting for the app to promote a tunnel")
+		return false
+	}
+	// Wrong widths. A declined move falls through to the next mismatch.
+	for i, g := range order {
+		have, want := g.aliveLegCount(), c.target.Legs[i]
+		switch {
+		case have > want:
+			if c.decompose(g, from, fmt.Sprintf("tunnel :%d holds %d legs, the target wants %d", g.desc.SrcPort(), have, want)) {
+				return true
+			}
+		case have < want:
+			if c.compose(g, from, fmt.Sprintf("tunnel :%d holds %d legs, the target wants %d", g.desc.SrcPort(), have, want)) {
+				return true
 			}
 		}
 	}
 	return false
-}
-
-// parkVictim is the narrowest tunnel not carrying (I7), ties to the highest source port.
-func (c *shapeConverge) parkVictim(order []*RouteGroup) *RouteGroup {
-	var victim *RouteGroup
-	for _, g := range order {
-		if g.shapeBusy(c.now) {
-			continue
-		}
-		if victim == nil || g.aliveLegCount() < victim.aliveLegCount() ||
-			(g.aliveLegCount() == victim.aliveLegCount() && g.desc.SrcPort() > victim.desc.SrcPort()) {
-			victim = g
-		}
-	}
-	return victim
 }
 
 // overWide is every tunnel holding more legs than any entry of the target asks
@@ -367,41 +338,6 @@ func (c *shapeConverge) decompose(g *RouteGroup, from Shape, why string) bool {
 	})
 	c.done(MuxEventPoolLegReleased, from, fmt.Sprintf("split leg :%d of tunnel :%d into standby :%d",
 		g.desc.SrcPort(), g.desc.SrcPort(), ns.desc.SrcPort())+"; "+reason)
-	return true
-}
-
-// promote turns the best pooled chain into an active tunnel of its own.
-func (c *shapeConverge) promote(from Shape) bool {
-	sibling := c.heldFirstHops(nil) // I3
-	cands := poolCandidates(nil, c.pool, sibling)
-	// A leg reserve has no app session, so the app could never put a stream on
-	// it: promoting one would count as a tunnel that carries nothing.
-	cands = slices.DeleteFunc(cands, func(p poolCandidate) bool { return p.rg.legReserve })
-	if len(cands) == 0 {
-		c.blocked(from, "no pooled chain is promotable; every standby shares a first hop with an active tunnel (I3)")
-		return false
-	}
-	if min := c.active[0].mux.knInt(routersettings.PoolMinStandby); len(cands)-1 < min { // I1
-		c.blocked(from, fmt.Sprintf("promoting would leave %d standby and pool.min_standby=%d", len(cands)-1, min))
-		return false
-	}
-	s := cands[0].rg
-	reason := fmt.Sprintf("shape %s -> %s: the target wants %d tunnels and the session holds %d",
-		from, c.target, c.target.Tunnels(), len(c.active))
-	s.SetTunnelRole(tunnelRoleActive)
-	s.noteMuxEvent(MuxEvent{Event: MuxEventTunnelPromoted, By: MuxByLocal, LegIndex: -1, Legs: s.legCount(), Reason: reason})
-	c.done(MuxEventTunnelPromoted, from, reason+fmt.Sprintf("; standby :%d is now an active tunnel", s.desc.SrcPort()))
-	return true
-}
-
-// park sends a one-leg idle tunnel back to the pool. Its caller has already
-// decomposed it (I6) and checked that it carries nothing (I7).
-func (c *shapeConverge) park(g *RouteGroup, from Shape) bool {
-	reason := fmt.Sprintf("shape %s -> %s: the target wants %d tunnels and the session holds %d",
-		from, c.target, c.target.Tunnels(), len(c.active))
-	g.SetTunnelRole(tunnelRoleStandby)
-	g.noteMuxEvent(MuxEvent{Event: MuxEventTunnelParked, By: MuxByLocal, LegIndex: -1, Legs: g.legCount(), Reason: reason})
-	c.done(MuxEventTunnelParked, from, reason+fmt.Sprintf("; tunnel :%d is back in the pool as a standby", g.desc.SrcPort()))
 	return true
 }
 
