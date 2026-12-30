@@ -354,3 +354,12 @@ func TestResolverAutostartReachesSkyenv(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, again[0].Enable)
 }
+
+// TestClearedRoutingPolicyIsMirroredAsNone checks a cleared policy does not come back as the
+// default one at the next autoconfig.
+func TestClearedRoutingPolicyIsMirroredAsNone(t *testing.T) {
+	flag, value, ok := mirrorGetters["routing.policy_per_dial"](&visorconfig.V1{Routing: &visorconfig.Routing{}})
+	require.True(t, ok)
+	require.Equal(t, "policy", flag)
+	require.Equal(t, "none", value)
+}

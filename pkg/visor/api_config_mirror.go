@@ -109,7 +109,8 @@ var mirrorGetters = map[string]func(c *visorconfig.V1) (flag, value string, ok b
 		if c.Routing == nil || strings.Contains(c.Routing.PolicyPerDial, "\n") {
 			return "", "", false
 		}
-		return "policy", c.Routing.PolicyPerDial, true
+		// An empty variable would mean the default policy at the next autoconfig, not none.
+		return "policy", cmp.Or(c.Routing.PolicyPerDial, "none"), true
 	},
 	"resolvers": func(c *visorconfig.V1) (string, string, bool) {
 		if len(c.Resolvers) == 0 {

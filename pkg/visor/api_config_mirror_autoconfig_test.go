@@ -66,7 +66,7 @@ var skyenvProbes = map[string]skyenvProbe{
 	"MUXFEC":                {value: "true"},
 	"NODIRECTTRANSPORTS":    {value: "true"},
 	"NODMSGRELAY":           {value: "true"},
-	"POLICYPERDIAL":         {value: "'preset:adaptive'"},
+	"POLICYPERDIAL":         {value: "'none'"},
 	"PROXYCLIENTPK":         {value: "'" + probePK + "'"},
 	"PROXYSERVER":           {value: "false", needs: []string{"PROXYSERVER=true"}},
 	"PROXYSERVERWL":         {value: "('" + probePK + "')"},
