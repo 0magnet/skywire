@@ -206,3 +206,21 @@ func TestShapeStepLeavesTheTunnelCountToTheApp(t *testing.T) {
 		require.Equal(t, "2x1", shapeOf(rigs), "the router changed the count for %s", spec)
 	}
 }
+
+// TestShapeStepGivesSparesWhileATunnelIsMissing checks that the tunnels present get their
+// spare legs, and that a chain stays in the pool for each tunnel the app has yet to promote.
+func TestShapeStepGivesSparesWhileATunnelIsMissing(t *testing.T) {
+	t.Cleanup(func() { routersettings.ResetApp(shapeEmuApp) })
+	rigs := shapeEmuRig(t, 3, 6)
+	require.NoError(t, routersettings.SetApp(shapeEmuApp, routersettings.MuxShape.Name(), "4x2"))
+	require.NoError(t, routersettings.Set(routersettings.PoolMinStandby.Name(), "2"))
+	now := time.Now()
+	for range 12 {
+		active, pool := shapeSession0(rigs)
+		shapeStep(active, pool, now, nil)
+		now = now.Add(time.Minute)
+	}
+	require.Equal(t, "3x2", shapeOf(rigs))
+	_, pool := shapeSession0(rigs)
+	require.Len(t, pool, 3, "two for pool.min_standby and one for the missing tunnel")
+}

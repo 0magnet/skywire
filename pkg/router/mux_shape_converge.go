@@ -194,7 +194,7 @@ func (c *shapeConverge) move() bool {
 			}
 		}
 		c.blocked(from, "waiting for the app to promote a tunnel")
-		return false
+		// The tunnels that are here still get their spares, or one dead route ends a download.
 	}
 	// Wrong widths. A declined move falls through to the next mismatch.
 	for i, g := range order {
@@ -248,8 +248,9 @@ func (c *shapeConverge) compose(g *RouteGroup, from Shape, why string) bool {
 		c.blocked(from, "no pooled chain is takeable; every standby shares a first hop with an active tunnel (I2/I3)")
 		return false
 	}
-	if min := g.mux.knInt(routersettings.PoolMinStandby); len(cands)-1 < min { // I1
-		c.blocked(from, fmt.Sprintf("taking it would leave %d standby and pool.min_standby=%d", len(cands)-1, min))
+	missing := max(0, c.target.Tunnels()-len(c.active))                                // tunnels the app has yet to promote
+	if min := g.mux.knInt(routersettings.PoolMinStandby); len(cands)-1 < min+missing { // I1
+		c.blocked(from, fmt.Sprintf("taking it would leave %d standby, pool.min_standby=%d and %d tunnel(s) are missing", len(cands)-1, min, missing))
 		return false
 	}
 	// A chain whose last re-home went unanswered is left alone for its backoff
