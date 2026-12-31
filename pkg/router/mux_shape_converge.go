@@ -245,7 +245,7 @@ func (c *shapeConverge) compose(g *RouteGroup, from Shape, why string) bool {
 	sibling := c.heldFirstHops(g) // I2 + I3
 	cands := poolCandidates(g, c.pool, sibling)
 	if len(cands) == 0 {
-		c.blocked(from, "no pooled chain is takeable; every standby shares a first hop with an active tunnel (I2/I3)")
+		c.blocked(from, "no pooled chain is takeable; every standby shares a first hop with an active tunnel (I2/I3) or has the wrong length (leg.hops_match)")
 		return false
 	}
 	missing := max(0, c.target.Tunnels()-len(c.active))                                // tunnels the app has yet to promote

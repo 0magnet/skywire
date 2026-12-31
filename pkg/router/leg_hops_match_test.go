@@ -124,3 +124,25 @@ func TestArbiterDialsWhenThePoolCannotSpareAStandby(t *testing.T) {
 	require.Equal(t, 2, rig.active.aliveLegCount())
 	require.Equal(t, tunnelRoleStandby, rig.pool[0].TunnelRole())
 }
+
+// TestWarmSpareMayBeLongerNotShorter checks that under a policy's session shape a direct
+// tunnel takes a two-hop chain as its spare, and a two-hop tunnel never a direct one.
+func TestWarmSpareMayBeLongerNotShorter(t *testing.T) {
+	r := newPoolTestRouter(t)
+	exit, _ := cipher.GenerateKeyPair()
+	local, _ := cipher.GenerateKeyPair()
+	mid, _ := cipher.GenerateKeyPair()
+	direct := func() []routing.Hop { return []routing.Hop{{TpID: uuid.New(), From: local, To: exit}} }
+	twoHops := func() []routing.Hop { return poolRoute(local, mid, exit, uuid.New(), uuid.New()) }
+
+	short, _ := poolTunnel(t, r, exit, local, 49300, tunnelRoleActive, direct(), 40, 0)
+	long, _ := poolTunnel(t, r, exit, local, 49301, tunnelRoleActive, twoHops(), 40, 0)
+	pooledShort, _ := poolTunnel(t, r, exit, local, 49310, tunnelRoleStandby, direct(), 10, 0)
+	pooledLong, _ := poolTunnel(t, r, exit, local, 49311, tunnelRoleStandby, twoHops(), 60, 0)
+
+	require.Empty(t, poolCandidates(short, []*RouteGroup{pooledLong}, nil), "legs that all send keep one length")
+	short.setSessionShape("4x2")
+	long.setSessionShape("4x2")
+	require.Len(t, poolCandidates(short, []*RouteGroup{pooledLong}, nil), 1)
+	require.Empty(t, poolCandidates(long, []*RouteGroup{pooledShort}, nil))
+}

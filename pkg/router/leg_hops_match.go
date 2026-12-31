@@ -29,9 +29,13 @@ func (rg *RouteGroup) legHopsTarget() int {
 }
 
 // legHopsMatch reports whether a leg with forward route fwd may join rg under
-// leg.hops_match. An unknown route (nil fwd) never matches a known target.
+// leg.hops_match. An unknown route (nil fwd) never matches a known target. A warm spare may
+// be longer, as it does not carry beside the first leg, but not shorter.
 func (rg *RouteGroup) legHopsMatch(fwd []routing.Hop) bool {
 	target := rg.legHopsTarget()
+	if target > 0 && len(fwd) > target && rg.policyShape() != "" {
+		return true
+	}
 	return target == 0 || len(fwd) == target
 }
 
