@@ -8,17 +8,36 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+The adaptive routing policy is the default. The proxy uses four routes at once and picks the ones
+that turn out to be fast.
+
 ### Added
 
 - A skysocks exit answers speed probes of up to 4 MiB from a client that it accepts, so that the
   client can time a tunnel before it carries a download.
+- Under the adaptive policy the proxy client times its tunnels with these probes while nothing else
+  moves. That costs at most 12 downloads of 1 MiB in 30 minutes, only while the proxy is in use and
+  never on a metered network. The app setting `tunnel.speed_probe_bytes` changes the size, 0 is off.
 
 ### Changed
 
+- The routing policy is `preset:adaptive` when POLICYPERDIAL is not set. An existing visor switches
+  at its next `skywire autoconfig`. To keep the old behavior, run `skywire autoconfig --policy none`.
+- Under the adaptive policy the proxy keeps four active tunnels with one sending route and one spare
+  each, and it sets up one spare instead of up to 512.
+- The built-in routing policies run as Go code. WebAssembly is only used for policy files of your own.
 - "Load wallet" of the Skycoin wallet is now called "Restore from seed".
 
 ### Fixed
 
+- The proxy client measures how fast each tunnel is with any traffic, HTTPS included. A new
+  connection goes to the tunnel that should finish it first. A slow idle tunnel is replaced, at once
+  when a spare is known to be at least 1.5 times as fast.
+- An unused active tunnel is replaced by a nearer standby. The wait before it started over whenever
+  two standbys were about equally near.
+- The visor and the proxy client no longer park different tunnels when a mux shape is set.
+- A second proxy client with its own name gets the status that its tunnel choice depends on.
+- Clearing the routing policy at runtime is saved as `none`.
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
   opened over plain http from another device, and says why. The browser cannot save a wallet there.
 - A proxy request on a tunnel whose route just died moves to another tunnel after about a second. It used
