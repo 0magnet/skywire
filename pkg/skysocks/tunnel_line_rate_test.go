@@ -66,10 +66,18 @@ func TestPickLoneIndex(t *testing.T) {
 	}
 	require.Equal(t, []int{2, 1, 0, 1}, counts)
 
+	// One fast tunnel takes all four rather than give one to a tunnel a fifth as fast.
+	rates = []float64{5 * testMB, 1 * testMB, 1 * testMB, 0.8 * testMB}
+	counts = []int{0, 0, 0, 0}
+	for range 4 {
+		counts[pickLoneIndex(counts, []float64{135, 160, 160, 170}, rates)]++
+	}
+	require.Equal(t, []int{4, 0, 0, 0}, counts)
+
 	// An unmeasured tunnel waits until the measured one is busy, and a parked one never is used.
 	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
 	require.Equal(t, 0, pickLoneIndex([]int{1, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
-	require.Equal(t, 1, pickLoneIndex([]int{2, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	require.Equal(t, 1, pickLoneIndex([]int{3, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
 	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, []float64{150, 480}, []float64{4 * testMB, 0}))
 	require.Equal(t, 1, pickLoneIndex([]int{-1, 0}, []float64{100, 300}, []float64{4 * testMB, 0}))
 }

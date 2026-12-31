@@ -116,15 +116,15 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 		if n < 0 || rtts[i] <= 0 {
 			continue
 		}
-		ms := rtts[i]
+		// The streams of a tunnel share its speed, but each waits for only one round trip.
+		ms := rtts[i] * float64(n+1)
 		if best > 0 {
 			rate := rates[i]
 			if rate <= 0 {
 				rate = lineRateUntriedShare * best * near / rtts[i]
 			}
-			ms += lonePickBytes / rate * 1000
+			ms = rtts[i] + lonePickBytes/rate*1000*float64(n+1)
 		}
-		ms *= float64(n + 1)
 		if ms < bestMs || (ms == bestMs && n < bestN) {
 			idx, bestMs, bestN = i, ms, n
 		}
