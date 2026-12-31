@@ -104,13 +104,17 @@ func (w *tunnelRTTWindow) minMs(now time.Time) float64 {
 
 // tunnelCandidate is one tunnel as the promoter sees it.
 type tunnelCandidate struct {
-	s       *yamux.Session
-	rtt     float64
-	gp      float64 // delivered goodput, bytes/s
-	gpOK    bool    // ...and whether that is a measurement at all
-	line    float64 // line rate, 0 if unmeasured
-	streams int
-	moved   uint64 // bytes the tunnel moved since the previous promoter tick
+	s    *yamux.Session
+	rtt  float64
+	gp   float64 // delivered goodput, bytes/s
+	gpOK bool    // ...and whether that is a measurement at all
+	line float64 // expected download speed, see tunnelCredits, 0 if unmeasured
+	// measured is the line rate that traffic showed, steady whether a long transfer did, and
+	// probe the last speed probe.
+	measured, probe float64
+	steady          bool
+	streams         int
+	moved           uint64 // bytes the tunnel moved since the previous promoter tick
 	// carrying means an open stream, outstanding work or more than tunnel.promote_quiet_bytes
 	// since the last tick. Such a tunnel is never swapped.
 	carrying bool
@@ -264,7 +268,9 @@ func (c *Client) maybePromote() {
 		return
 	}
 
-	worst, best := chooseSlowSwap(active, standby)
+	c.maybeSpeedProbe(now, active, standby)
+
+	worst, best := chooseSlowSwap(active, standby, !c.speedProbesSupported(now))
 	slow, byGoodput := worst != nil, false
 	if !slow {
 		worst, best, byGoodput = chooseSwap(active, standby)
@@ -278,6 +284,9 @@ func (c *Client) maybePromote() {
 	}
 
 	since, held := c.notePromoteCandidate(worst.s, now)
+	if slow && worst.speedKnown() && best.speedKnown() {
+		held = true // both speeds are measured, so waiting proves nothing more
+	}
 	if !held {
 		c.armAudition(now, active, standby)
 		return
@@ -333,12 +342,16 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 			continue
 		}
 		streams := s.NumStreams()
+		if m.speedProbing.Load() {
+			streams = max(0, streams-1)
+		}
 		m.sample(now, streams > 0)
 		gp, gpOK := m.goodput(now)
 		rtt, ok := m.minRTT(now)
 		// Bytes since the previous tick. A tunnel seen for the first time has
 		// moved nothing KNOWN, not everything it ever moved.
 		total := m.rx.Load() + m.tx.Load()
+		total -= min(total, m.probed.Load())
 		var moved uint64
 		if prev, seen := c.tickBytes[s]; seen && total > prev {
 			moved = total - prev
@@ -350,6 +363,9 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 		cand := tunnelCandidate{
 			s: s, rtt: rtt, gp: gp, gpOK: gpOK, streams: streams, moved: moved,
 			line:       m.lineRateBps(now),
+			measured:   m.lineRateBps(now),
+			steady:     m.lineRateSteady(now),
+			probe:      m.probeBps(now),
 			carrying:   streams > 0 || m.outstandingWork() > 0 || movedOver(moved, setTunnelPromoteQuietBytes()),
 			proven:     gpOK,
 			measuredAt: m.goodputAt(),
@@ -369,6 +385,7 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 		}
 		standby = append(standby, cand)
 	}
+	creditCandidates(active, standby)
 	return active, standby
 }
 

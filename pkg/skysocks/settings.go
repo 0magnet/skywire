@@ -98,6 +98,7 @@ func setTunnelAuditionParallel() int {
 func setTunnelPriorRefresh() time.Duration {
 	return skysettings.Dur(skysettings.TunnelPriorRefresh)
 }
+func setTunnelSpeedProbeBytes() int64 { return skysettings.Bytes(skysettings.TunnelSpeedProbeBytes) }
 func setExitOpenPenalty() time.Duration {
 	return skysettings.Dur(skysettings.TunnelExitOpenPenalty)
 }

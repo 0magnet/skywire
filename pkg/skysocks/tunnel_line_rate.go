@@ -22,6 +22,9 @@ const (
 	// lineRateFarRatio is how much longer than the best active round trip a standby's may be
 	// for it to be tried unmeasured. TCP over a lossy path slows down with the round trip.
 	lineRateFarRatio = 2.0
+	// lineRateUntriedShare is the part of the best rate that an unmeasured tunnel is credited, so
+	// that a user's download is not the test of it.
+	lineRateUntriedShare = 1.0 / 4
 	// lonePickBytes is the transfer a lone stream is assumed to be when it is placed.
 	lonePickBytes = 512 << 10
 )
@@ -33,6 +36,8 @@ type lineRate struct {
 	lastAt time.Time
 	lastRx uint64
 	run    int // samples in a row that carried
+	// steadyAt is when a transfer last ran long enough to show the tunnel's speed.
+	steadyAt time.Time
 }
 
 // sample folds in the bytes received since the last call.
@@ -51,6 +56,9 @@ func (l *lineRate) sample(now time.Time, rx uint64, idleBps float64) {
 	}
 	l.run++
 	l.at = now
+	if l.run >= lineRateRun {
+		l.steadyAt = now
+	}
 	switch {
 	case bps > l.bps:
 		l.bps = bps
@@ -76,6 +84,13 @@ func (m *tunnelMeter) lineRateBps(now time.Time) float64 {
 	return m.line.bps
 }
 
+// lineRateSteady reports whether a long transfer showed the line rate after the last probe.
+func (m *tunnelMeter) lineRateSteady(now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.line.steadyAt.After(m.speed.at) && now.Sub(m.line.steadyAt) <= lineRateFresh
+}
+
 // sampleLineRates samples every live tunnel.
 func (c *Client) sampleLineRates(now time.Time) {
 	c.sessionsMu.Lock()
@@ -88,7 +103,7 @@ func (c *Client) sampleLineRates(now time.Time) {
 }
 
 // pickLoneIndex returns the tunnel expected to finish a lone transfer first, or -1 without
-// any ping. An unmeasured one is credited the best rate, less if it is farther away.
+// any ping. An unmeasured one is credited a share of the best rate, less if it is farther away.
 func pickLoneIndex(counts []int, rtts, rates []float64) int {
 	best, near := 0.0, math.Inf(1)
 	for i, n := range counts {
@@ -105,7 +120,7 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 		if best > 0 {
 			rate := rates[i]
 			if rate <= 0 {
-				rate = best * near / rtts[i]
+				rate = lineRateUntriedShare * best * near / rtts[i]
 			}
 			ms += lonePickBytes / rate * 1000
 		}
@@ -117,9 +132,9 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 	return idx
 }
 
-// chooseSlowSwap replaces an idle active tunnel that is clearly slower than the best one. It
-// takes a standby known to be fast, else the nearest untried one, else any that is faster.
-func chooseSlowSwap(active, standby []tunnelCandidate) (slow, repl *tunnelCandidate) {
+// chooseSlowSwap replaces an idle active tunnel that is clearly slower than the best one, by a
+// standby known to be fast, else the nearest untried one if tryUntried, else any faster one.
+func chooseSlowSwap(active, standby []tunnelCandidate, tryUntried bool) (slow, repl *tunnelCandidate) {
 	top, near := 0.0, math.Inf(1)
 	for i := range active {
 		top = max(top, active[i].line)
@@ -145,7 +160,7 @@ func chooseSlowSwap(active, standby []tunnelCandidate) (slow, repl *tunnelCandid
 			if known == nil || sb.line > known.line {
 				known = sb
 			}
-		case sb.rtt <= lineRateFarRatio*near && (untried == nil || sb.rtt < untried.rtt):
+		case tryUntried && sb.rtt <= lineRateFarRatio*near && (untried == nil || sb.rtt < untried.rtt):
 			untried = sb
 		}
 	}

@@ -69,6 +69,7 @@ const (
 	TunnelAuditionEvery     = "tunnel.audition_every"
 	TunnelAuditionParallel  = "tunnel.audition_parallel"
 	TunnelPriorRefresh      = "tunnel.prior_refresh"
+	TunnelSpeedProbeBytes   = "tunnel.speed_probe_bytes"
 	TunnelExitOpenPenalty   = "tunnel.exit_open_penalty"
 	TunnelMeterSampleMin    = "tunnel.meter_sample_min"
 	TunnelMeterCapDecay     = "tunnel.meter_cap_decay"
@@ -269,6 +270,8 @@ func init() {
 		"how many standby tunnels may audition AT ONCE while nothing is busy; one at a time measured a pool of eight in eight minutes of idleness, longer than the gap between two transfers ever is")
 	register(TunnelPriorRefresh, KindDuration, int64(30*time.Second),
 		"how often the app re-reads its tunnels' capacity PRIOR (the per-hop transport throughput) from the visor")
+	register(TunnelSpeedProbeBytes, KindBytes, 1<<20,
+		"how much an idle client with a mux shape downloads from the exit to time one tunnel, at most 12 times in 30 minutes and never on a metered network; 0 turns it off")
 	register(TunnelExitOpenPenalty, KindDuration, int64(10*time.Second),
 		"how long a tunnel sits out the picks after an exit open timed out")
 	register(TunnelMeterSampleMin, KindDuration, int64(500*time.Millisecond),

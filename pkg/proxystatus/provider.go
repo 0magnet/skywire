@@ -149,6 +149,8 @@ type Snapshot struct {
 	// that puts streams on one (pkg/skysocks reconcileActiveSet).
 	ShapeTunnels int    `json:"shape_tunnels,omitempty"`
 	ShapeSource  string `json:"shape_source,omitempty"`
+	// Metered is set while the visor saves data (lean mode and up).
+	Metered bool `json:"metered,omitempty"`
 	// DisjointRoutes is how many routes to the exit share no intermediate and
 	// no first hop: one per intermediate this visor and the exit both hold a
 	// transport to, plus the direct transports. 0 until the router has counted

@@ -66,8 +66,10 @@ func TestPickLoneIndex(t *testing.T) {
 	}
 	require.Equal(t, []int{2, 1, 0, 1}, counts)
 
-	// An unmeasured tunnel is tried, and a parked one never is.
-	require.Equal(t, 1, pickLoneIndex([]int{0, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	// An unmeasured tunnel waits until the measured one is busy, and a parked one never is used.
+	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	require.Equal(t, 0, pickLoneIndex([]int{1, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
+	require.Equal(t, 1, pickLoneIndex([]int{2, 0}, []float64{150, 140}, []float64{4 * testMB, 0}))
 	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, []float64{150, 480}, []float64{4 * testMB, 0}))
 	require.Equal(t, 1, pickLoneIndex([]int{-1, 0}, []float64{100, 300}, []float64{4 * testMB, 0}))
 }
@@ -80,19 +82,22 @@ func TestChooseSlowSwap(t *testing.T) {
 	near := tunnelCandidate{rtt: 160}
 	far := tunnelCandidate{rtt: 480}
 
-	slow, repl := chooseSlowSwap(active, []tunnelCandidate{mid, untried, near, fast})
+	slow, repl := chooseSlowSwap(active, []tunnelCandidate{mid, untried, near, fast}, true)
 	require.InDelta(t, 1*testMB, slow.line, 1)
 	require.InDelta(t, 4*testMB, repl.line, 1, "a standby known to be fast goes first")
 
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid, untried, near})
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid, untried, near}, true)
 	require.InDelta(t, 160, repl.rtt, 0.1, "then the nearest untried one")
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid})
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{far, mid}, true)
 	require.InDelta(t, 2*testMB, repl.line, 1, "then any that is clearly faster, and a far one is not worth a try")
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{{rtt: 100, line: 1.2 * testMB}})
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{{rtt: 100, line: 1.2 * testMB}}, true)
 	require.Nil(t, repl)
 
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{near}, false)
+	require.Nil(t, repl, "an untried one is timed first")
+
 	active[1].carrying = true
-	_, repl = chooseSlowSwap(active, []tunnelCandidate{fast})
+	_, repl = chooseSlowSwap(active, []tunnelCandidate{fast}, true)
 	require.Nil(t, repl, "a tunnel in use is left alone, and 2 of 5 MB/s is not clearly slow")
 }
 

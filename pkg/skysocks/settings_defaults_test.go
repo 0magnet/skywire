@@ -43,6 +43,7 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 	require.True(t, tunnelAdoptReserves(), "tunnel.adopt_reserves: a leg reserve can become a tunnel again")
 	require.Equal(t, 5*time.Minute, tunnelAdoptRefusedHold(), "tunnel.adopt_refused_hold")
 	require.Equal(t, tunnelPriorRefresh, setTunnelPriorRefresh())
+	require.EqualValues(t, 1<<20, setTunnelSpeedProbeBytes(), "tunnel.speed_probe_bytes")
 	require.Equal(t, exitOpenPenalty, setExitOpenPenalty())
 	require.Equal(t, statusSniffTimeout, setExitOpenTimeout())
 	require.Equal(t, exitOpenRTTFactor, setExitOpenRTTFactor())
@@ -113,7 +114,7 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 
 	// Every knob in the catalog is reachable: a name registered with no use site
 	// reading it is a knob the bench can set and nothing obeys.
-	require.Len(t, skysettings.Catalog(), 85)
+	require.Len(t, skysettings.Catalog(), 86)
 
 	// The shape knobs default to their skyenv flags, the per-app mux pair to inherit the
 	// visor-wide value, and every filter admits everything.

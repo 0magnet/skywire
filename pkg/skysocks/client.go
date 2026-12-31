@@ -177,6 +177,9 @@ type Client struct {
 	appProxyStatus func() (proxystatus.Snapshot, error)
 	priorsAt       time.Time
 
+	speedProbes     tunnelSpeedProbes
+	speedProbeDoneC chan struct{}
+
 	// shapeTunnels and shapeSource are the router's explicit mux.shape, which the active set
 	// follows instead of tunnel.count. Guarded by redialMu.
 	shapeTunnels int
@@ -329,6 +332,9 @@ type tunnelMeter struct {
 	workAt      atomic.Int64
 	snubUntil   atomic.Int64
 	probing     atomic.Bool
+	// speedProbing is set while a speed probe runs, and probed counts the bytes of all of them.
+	speedProbing atomic.Bool
+	probed       atomic.Uint64
 
 	mu       sync.Mutex
 	lastAt   time.Time
@@ -351,7 +357,8 @@ type tunnelMeter struct {
 	// priorBps is the capacity expected from the hop transports (tunnelPriorBps), used only
 	// until measured, so an unmeasured standby is not credited the best capacity.
 	priorBps float64
-	line     lineRate // tunnel_line_rate.go
+	line     lineRate    // tunnel_line_rate.go
+	speed    tunnelSpeed // tunnel_speed_probe.go
 	// snubC is closed while the tunnel is snubbed and replaced on un-snub, so chunks can select
 	// on it. Guarded by mu.
 	snubC chan struct{}
@@ -621,10 +628,11 @@ func tunnelLocalPort(conn net.Conn) routing.Port {
 // N tunnels.
 func NewClient(conn net.Conn, appCl *app.Client) (*Client, error) {
 	c := &Client{
-		appCl:         appCl,
-		closeC:        make(chan struct{}),
-		keepAliveDone: make(chan struct{}),
-		streams:       make(map[streamKey]streamMeta),
+		appCl:           appCl,
+		closeC:          make(chan struct{}),
+		speedProbeDoneC: make(chan struct{}, 1),
+		keepAliveDone:   make(chan struct{}),
+		streams:         make(map[streamKey]streamMeta),
 		// With target 1 there is no re-dial, as losing the only tunnel is left to --reconnect.
 		// NewMultiClient and SetTunnelTarget raise it.
 		target: 1,
@@ -1471,7 +1479,9 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	fresh := make([]bool, len(c.sessions))
 	rtts := make([]float64, len(c.sessions))
 	rttOK := make([]bool, len(c.sessions))
-	rates := make([]float64, len(c.sessions))
+	lines := make([]float64, len(c.sessions))
+	steady := make([]bool, len(c.sessions))
+	probes := make([]float64, len(c.sessions))
 	best := 0.0
 	anyBusy := false
 	// Benched and standby tunnels are skipped unless no other live one exists. The exception is
@@ -1519,12 +1529,12 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 				best = caps[i]
 			}
 			rtts[i], rttOK[i] = m.rtt()
-			rates[i] = m.lineRateBps(now)
+			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
 		}
 	}
 	if dir == pickAny {
 		// The soonest expected finish wins. Without any ping, leastLoaded decides.
-		if idx := pickLoneIndex(counts, rtts, rates); idx >= 0 {
+		if idx := pickLoneIndex(counts, rtts, tunnelCredits(lines, steady, probes)); idx >= 0 {
 			return c.sessions[idx]
 		}
 		idx := leastLoaded(counts)
@@ -1913,6 +1923,8 @@ func (c *Client) sessionKeepAliveLoop() {
 			delete(rttInFlight, s)
 		case <-poolTicker.C:
 			c.maybePoolFill()
+		case <-c.speedProbeDoneC:
+			c.maybePromote()
 		case <-promoteTicker.C:
 			c.maybePromote()
 			// Retry mux.shape each tick, as a tunnel to park may carry streams for minutes. It is inert

@@ -100,7 +100,7 @@ func (p *visorStatusProvider) StatusSnapshot(surface proxystatus.Surface) (proxy
 
 // appSnapshot is StatusSnapshot for the app that serves the surface.
 func (p *visorStatusProvider) appSnapshot(surface proxystatus.Surface, app string) (proxystatus.Snapshot, error) {
-	snap := proxystatus.Snapshot{Surface: surface, App: app}
+	snap := proxystatus.Snapshot{Surface: surface, App: app, Metered: p.v.meter.lean.Load()}
 
 	if p.v.procM != nil {
 		proc, ok := p.v.procM.ProcByName(app)
