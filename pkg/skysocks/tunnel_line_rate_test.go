@@ -112,6 +112,23 @@ func TestChooseSwapKeepsAMeasuredTunnel(t *testing.T) {
 	require.InDelta(t, 200, worst.rtt, 0.1)
 }
 
+// TestChooseSwapIgnoresIdleGoodput checks that a tunnel of known speed is not replaced because
+// it was used less than a standby lately. Good tunnels took turns that way.
+func TestChooseSwapIgnoresIdleGoodput(t *testing.T) {
+	used := func(line, gp float64) tunnelCandidate {
+		return tunnelCandidate{rtt: 170, line: line, gp: gp, gpOK: true}
+	}
+	standby := []tunnelCandidate{used(1*testMB, 0.2*testMB)}
+	worst, _, _ := chooseSwap([]tunnelCandidate{used(5*testMB, 0.02*testMB)}, standby)
+	require.Nil(t, worst)
+
+	standby = []tunnelCandidate{used(8*testMB, 8*testMB)}
+	worst, _, byGoodput := chooseSwap([]tunnelCandidate{used(5*testMB, 0.02*testMB), used(4*testMB, 3*testMB)}, standby)
+	require.NotNil(t, worst)
+	require.True(t, byGoodput)
+	require.InDelta(t, 4*testMB, worst.line, 1, "the slower one goes, not the less used one")
+}
+
 // TestPromoteClockFollowsTheActiveTunnel checks standbys that take turns being the best do
 // not restart the hold, which kept an unused tunnel active for good.
 func TestPromoteClockFollowsTheActiveTunnel(t *testing.T) {

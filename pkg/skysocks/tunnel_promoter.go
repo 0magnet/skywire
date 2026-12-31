@@ -130,11 +130,14 @@ func (t tunnelCandidate) productive() bool {
 	return t.line > 0 || (t.gpOK && t.gp >= float64(setTunnelPromoteIdleBps()))
 }
 
-// weakerThan ranks actives for demotion. Without a line rate comes first, then the lower
-// goodput (unmeasured is zero), then the longer round trip.
+// weakerThan ranks actives for demotion. Without a line rate comes first, then the lower line
+// rate, then the lower goodput (unmeasured is zero), then the longer round trip.
 func (t tunnelCandidate) weakerThan(o tunnelCandidate) bool {
 	if (t.line > 0) != (o.line > 0) {
 		return t.line <= 0
+	}
+	if t.line != o.line {
+		return t.line < o.line
 	}
 	a, b := 0.0, 0.0
 	if t.gpOK {
@@ -149,8 +152,8 @@ func (t tunnelCandidate) weakerThan(o tunnelCandidate) bool {
 	return t.rtt > o.rtt
 }
 
-// chooseSwap demotes the weakest swappable active. When both sides have goodput it alone
-// decides, else RTT, and only over an active never measured productive.
+// chooseSwap demotes the weakest swappable active, by goodput when both sides have it, else by
+// RTT. Goodput is how much was used, so it must also beat a line rate that the active reached.
 func chooseSwap(active, standby []tunnelCandidate) (worst, best *tunnelCandidate, byGoodput bool) {
 	for i := range active {
 		if active[i].carrying {
@@ -174,7 +177,7 @@ func chooseSwap(active, standby []tunnelCandidate) (worst, best *tunnelCandidate
 		}
 	}
 	if byGP != nil && worst.gpOK {
-		if byGP.gp >= setTunnelPromoteGoodputMargin()*worst.gp {
+		if byGP.gp >= setTunnelPromoteGoodputMargin()*max(worst.gp, worst.line) {
 			return worst, byGP, true
 		}
 		return nil, nil, false
