@@ -16,12 +16,30 @@ func TestTunnelCredits(t *testing.T) {
 	// The first tunnel reached 5 MB/s with a transfer and 2 in its probe, so probes count 2.5 fold.
 	require.InDeltaSlice(t, []float64{5 * testMB, 2.5 * testMB, 0.5 * testMB, 0},
 		tunnelCredits([]float64{5 * testMB, 0, 0, 0}, make([]bool, 4), []float64{2 * testMB, 1 * testMB, 0.2 * testMB, 0}), 1)
+	// The usual ratio counts, not the best one.
+	require.InDelta(t, 2*testMB, tunnelCredits([]float64{5 * testMB, 4 * testMB, 4 * testMB, 0}, make([]bool, 4),
+		[]float64{1 * testMB, 2 * testMB, 2 * testMB, 1 * testMB})[3], 1)
 	// A page load at 0.1 MB/s says nothing against a fast probe, a long transfer does.
 	require.InDeltaSlice(t, []float64{3 * testMB, 0.1 * testMB},
 		tunnelCredits([]float64{0.1 * testMB, 0.1 * testMB}, []bool{false, true}, []float64{3 * testMB, 3 * testMB}), 1)
 	// One slow probe must not credit the others with more than any tunnel ever showed.
 	require.InDeltaSlice(t, []float64{5 * testMB, 5 * testMB},
 		tunnelCredits([]float64{5 * testMB, 0}, make([]bool, 2), []float64{0.5 * testMB, 4 * testMB}), 1)
+}
+
+// A measured spare replaces an active tunnel that is only half as fast, a guess does not.
+func TestChooseSlowSwapMeasuredSpare(t *testing.T) {
+	measured := func(speed float64) tunnelCandidate {
+		return tunnelCandidate{rtt: 150, line: speed, probe: speed}
+	}
+	active := []tunnelCandidate{measured(4 * testMB), measured(2 * testMB)}
+	slow, spare := chooseSlowSwap(active, []tunnelCandidate{measured(2.5 * testMB), measured(3.8 * testMB)}, false)
+	require.InDelta(t, 2*testMB, slow.line, 1)
+	require.InDelta(t, 3.8*testMB, spare.line, 1)
+	_, spare = chooseSlowSwap(active, []tunnelCandidate{measured(2.5 * testMB)}, false)
+	require.Nil(t, spare, "too little to gain")
+	_, spare = chooseSlowSwap(active, []tunnelCandidate{{rtt: 150, line: 3.8 * testMB}}, false)
+	require.Nil(t, spare, "a page load is no measurement")
 }
 
 func TestChooseSpeedProbe(t *testing.T) {

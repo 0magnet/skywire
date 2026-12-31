@@ -148,7 +148,7 @@ func chooseSlowSwap(active, standby []tunnelCandidate, tryUntried bool) (slow, r
 			slow = &active[i]
 		}
 	}
-	if slow == nil || slow.line*lineRateSlowRatio > top {
+	if slow == nil {
 		return nil, nil
 	}
 	var known, untried *tunnelCandidate
@@ -164,12 +164,20 @@ func chooseSlowSwap(active, standby []tunnelCandidate, tryUntried bool) (slow, r
 			untried = sb
 		}
 	}
+	margin := setTunnelPromoteGoodputMargin()
+	if slow.line*lineRateSlowRatio > top {
+		// Not very slow, so only a measured speed counts.
+		if known != nil && slow.speedKnown() && known.speedKnown() && known.line >= margin*slow.line {
+			return slow, known
+		}
+		return nil, nil
+	}
 	switch {
 	case known != nil && known.line*2 >= top:
 		return slow, known
 	case untried != nil:
 		return slow, untried
-	case known != nil && known.line >= setTunnelPromoteGoodputMargin()*slow.line:
+	case known != nil && known.line >= margin*slow.line:
 		return slow, known
 	}
 	return nil, nil

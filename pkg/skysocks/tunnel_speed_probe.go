@@ -56,14 +56,20 @@ func (t tunnelCandidate) speedKnown() bool {
 }
 
 // tunnelCredits is the download speed to expect of each tunnel, 0 if unknown. A short transfer
-// or probe never reaches a tunnel's full speed, so probes are scaled to the best transfer.
+// or probe never reaches a tunnel's full speed, so probes are scaled by what transfers reached.
 func tunnelCredits(lines []float64, steady []bool, probes []float64) []float64 {
-	scale, top := 1.0, 0.0
+	top := 0.0
+	var ratios []float64
 	for i, line := range lines {
 		top = max(top, line, probes[i])
 		if line > 0 && probes[i] > 0 {
-			scale = max(scale, line/probes[i])
+			ratios = append(ratios, line/probes[i])
 		}
+	}
+	scale := 1.0
+	if len(ratios) > 0 {
+		slices.Sort(ratios)
+		scale = max(scale, ratios[len(ratios)/2])
 	}
 	out := make([]float64, len(lines))
 	for i, line := range lines {
@@ -94,7 +100,7 @@ func creditCandidates(groups ...[]tunnelCandidate) {
 }
 
 // chooseSpeedProbe returns the next tunnel to time, or nil when enough is known. Active ones
-// come first, then the nearest standbys until there are spares that are fast.
+// come first, then the nearest standbys until there are spares near the best speed.
 func chooseSpeedProbe(active, standby []tunnelCandidate) *tunnelCandidate {
 	top, near := 0.0, 0.0
 	for i := range active {
@@ -118,7 +124,7 @@ func chooseSpeedProbe(active, standby []tunnelCandidate) *tunnelCandidate {
 		s := &standby[i]
 		switch {
 		case s.speedKnown():
-			if s.line*2 >= top {
+			if s.line*4 >= top*3 {
 				need--
 			}
 		case s.rtt > 0 && s.rtt <= lineRateFarRatio*near && (next == nil || s.rtt < next.rtt):
