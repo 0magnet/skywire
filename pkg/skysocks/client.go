@@ -318,6 +318,8 @@ type tunnelMeter struct {
 	// port is the local port the tunnel was dialed from, its name to the visor. It is set once
 	// and is 0 for non-app conns, which report no events.
 	port routing.Port
+	// withoutRoutes marks a tunnel with no route group (tunnel_without_routes.go). Set once.
+	withoutRoutes bool
 
 	// openTimeouts counts exit-open timeouts and penaltyUntil (UnixNano, 0 for none) is when
 	// the tunnel may be picked again. See exitOpenPenalty.
@@ -601,6 +603,7 @@ const (
 func newYamuxSession(conn net.Conn) (*yamux.Session, *tunnelMeter, error) {
 	m := new(tunnelMeter)
 	m.port = tunnelLocalPort(conn)
+	m.withoutRoutes = connWithoutRoutes(conn)
 	sessionCfg := yamux.DefaultConfig()
 	sessionCfg.EnableKeepAlive = false
 	sessionCfg.MaxStreamWindowSize = muxStreamWindowBytes
@@ -1003,6 +1006,12 @@ func (k standbyRank) less(o standbyRank) bool {
 // bestStandbyLocked is the standby promoteBestStandby would pick and its rank
 // (nil when none is live). The caller holds sessionsMu.
 func (c *Client) bestStandbyLocked(now time.Time) (*yamux.Session, standbyRank) {
+	return c.bestStandbyWhereLocked(now, nil)
+}
+
+// bestStandbyWhereLocked is bestStandbyLocked among the standbys that allow accepts, nil
+// meaning all. The caller holds sessionsMu.
+func (c *Client) bestStandbyWhereLocked(now time.Time, allow func(*tunnelMeter) bool) (*yamux.Session, standbyRank) {
 	var (
 		best  *yamux.Session
 		bestK standbyRank
@@ -1012,6 +1021,9 @@ func (c *Client) bestStandbyLocked(now time.Time) (*yamux.Session, standbyRank) 
 			continue
 		}
 		m := c.recvStamp[s]
+		if allow != nil && !allow(m) {
+			continue
+		}
 		k := standbyRank{0, 1, 0}
 		if m != nil {
 			if m.onBench(now) {
@@ -1926,6 +1938,7 @@ func (c *Client) sessionKeepAliveLoop() {
 		case <-c.speedProbeDoneC:
 			c.maybePromote()
 		case <-promoteTicker.C:
+			c.tunnelsWithoutRoutesReplace(time.Now())
 			c.maybePromote()
 			// Retry mux.shape each tick, as a tunnel to park may carry streams for minutes. It is inert
 			// under mux.shape=auto.
