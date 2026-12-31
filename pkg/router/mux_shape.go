@@ -191,7 +191,9 @@ func applySessionShapes(infos []MuxInfo, in []shapeInput) {
 			if in[i].legTarget > 0 {
 				width = in[i].legTarget
 			}
-			if in[i].spec != "" {
+			// A tunnel without a shape must not take it from the session, which would park the
+			// tunnels above tunnel.count.
+			if in[i].spec != "" && in[i].spec != routersettings.ShapeAuto {
 				s.spec = in[i].spec
 			}
 		}
@@ -256,12 +258,17 @@ func (rg *RouteGroup) shapeSpec() string {
 	if knob != "" && !strings.EqualFold(strings.TrimSpace(knob), routersettings.ShapeAuto) {
 		return knob
 	}
-	rg.mu.Lock()
-	defer rg.mu.Unlock()
-	if rg.sessionShape != "" {
-		return rg.sessionShape
+	if shape := rg.policyShape(); shape != "" {
+		return shape
 	}
 	return routersettings.ShapeAuto
+}
+
+// policyShape is the session shape of the routing policy, or "" without one.
+func (rg *RouteGroup) policyShape() string {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	return rg.sessionShape
 }
 
 // setSessionShape records the routing policy's shape for this tunnel's session. Legs past

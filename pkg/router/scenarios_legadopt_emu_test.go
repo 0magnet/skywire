@@ -119,9 +119,11 @@ func newAdoptRig(t *testing.T) *adoptRig {
 		go rig.serve(rig.b, rig.connsB[i])
 	}
 
+	rig.activeA.setSessionShape("4x2")
 	reserve, err := rig.activeA.splitLeg(tpsA[1].Entry.ID, "test: release the second leg")
 	require.NoError(t, err, "the split that makes the leg reserve")
 	require.True(t, reserve.legReserve)
+	require.Equal(t, "4x2", reserve.policyShape(), "a split route keeps the shape of the policy")
 	rig.reserveA, rig.reservePrt = reserve, reserve.farEndPort()
 	require.Eventually(t, func() bool { return rig.b.anyLegReserve() != nil }, 5*time.Second, 20*time.Millisecond,
 		"the exit must hold its half of the reserve")
@@ -237,6 +239,7 @@ func TestAdoptLegReserveAsTunnel(t *testing.T) {
 	require.True(t, ok, "an adoption returns the same conn type a dial does")
 	require.True(t, nrg.rg.encrypt, "the adopted tunnel must have completed the noise handshake")
 	require.False(t, nrg.rg.legReserve, "the adopted group is a tunnel, not a reserve")
+	require.Equal(t, "4x2", nrg.rg.shapeSpec(), "an adopted tunnel keeps the shape of the policy")
 	require.Equal(t, adoptNewPort, nrg.rg.desc.DstPort(), "the tunnel lives on the dial's fresh local port")
 	require.Equal(t, tpID, legTpID(t, nrg.rg, 0), "the tunnel rides the reserve's own chain, not a new one")
 	exitNrg, ok := exit.(*NoiseRouteGroup)

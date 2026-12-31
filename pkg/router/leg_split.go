@@ -235,6 +235,9 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	ns.mux.groupPort = desc.SrcPort()
 	ns.mux.SetLegLatencyFn(ns.legEndToEndLatencyMs)
 	ns.mux.SetForwardRehomeFn(ns.noteForwardRehome)
+	if shape := rg.policyShape(); shape != "" {
+		ns.setSessionShape(shape)
+	}
 	ns.handshakeProcessedOnce.Do(func() { close(ns.handshakeProcessed) })
 	ns.noteMuxEvent(MuxEvent{Event: MuxEventGroupCreated, By: MuxByLocal, LegIndex: -1,
 		Reason: fmt.Sprintf("standby group split out of :%d, holding that group's chain", rg.desc.DstPort())})

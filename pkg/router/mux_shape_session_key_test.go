@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
@@ -100,5 +101,24 @@ func TestApplySessionShapesSeparatesTwoExitsOfOneApp(t *testing.T) {
 		require.Equal(t, "2x2", infos[i].Shape, "tunnel %d belongs to the exit-B session, not to one merged 2,2,1,1 session", i)
 		require.Equal(t, "2x2", infos[i].ShapeTarget)
 		require.Nil(t, infos[i].LastMove, "exit B must not inherit exit A's moves")
+	}
+}
+
+// TestSessionShapeSurvivesATunnelWithoutOne covers a tunnel that joins the active set before it
+// has the shape. It made the app park two of four tunnels in the middle of a session.
+func TestSessionShapeSurvivesATunnelWithoutOne(t *testing.T) {
+	exit, _ := cipher.GenerateKeyPair()
+	for _, bare := range []int{0, 1, 2} {
+		infos, in := make([]MuxInfo, 3), make([]shapeInput, 3)
+		for i := range infos {
+			infos[i] = MuxInfo{AppName: "a", FarEndPK: exit, TunnelRole: tunnelRoleActive}
+			in[i] = shapeInput{legTarget: 1, spec: "4x2"}
+		}
+		in[bare].spec = routersettings.ShapeAuto
+		applySessionShapes(infos, in)
+		for i := range infos {
+			require.Equal(t, "4x2", infos[i].ShapeTarget, "tunnel %d with tunnel %d bare", i, bare)
+			require.Equal(t, 4, infos[i].ShapeTunnels)
+		}
 	}
 }

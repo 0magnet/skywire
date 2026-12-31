@@ -138,6 +138,10 @@ func (r *router) adoptLegReserve(ctx context.Context, log *logging.Logger, rPK c
 		r.rt.DelRules([]routing.RouteID{rules.Forward.KeyRouteID(), rules.Reverse.KeyRouteID()})
 		return nil, fmt.Errorf("adopted leg reserve: %w", err)
 	}
+	// An adoption skips the routing policy, so the tunnel keeps the shape of its reserve.
+	if shape := reserve.policyShape(); shape != "" {
+		nrg.rg.setSessionShape(shape)
+	}
 	opts.note("adopted leg reserve :%d (first hop %s) as a tunnel; no route setup", opts.AdoptReservePort, leg.tp.Remote())
 	log.WithField("first_hop", leg.tp.Remote().String()).
 		Infof("Adopted leg reserve :%d as tunnel :%d -> %s:%d", opts.AdoptReservePort, lPort, rPK, rPort)
