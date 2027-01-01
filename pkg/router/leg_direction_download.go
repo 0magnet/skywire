@@ -87,7 +87,7 @@ func (p *downloadPlacement) level() float64 {
 // all tunnels to this exit receive, because tunnels that share a line are all slower.
 func (d *legDirection) downloadStep(now time.Time, legs []uuid.UUID, session float64) (legMove, bool) {
 	p, speeds := &d.download, d.speedsLocked(now).download
-	if p.windows < downloadSlowWindows || p.moving || d.upload.trial != nil ||
+	if p.windows < downloadSlowWindows || p.moving ||
 		now.Sub(d.movedAt) < legMoveInterval || now.Before(p.retryAt) {
 		return legMove{}, false
 	}

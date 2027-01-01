@@ -515,6 +515,12 @@ func (rg *RouteGroup) nextRetxTransport(avoid uuid.UUID) (*transport.ManagedTran
 	if rg.legs[0].fwd == nil {
 		return nil, nil, nil, ErrNoRules
 	}
+	if rg.mux.legDirectionOn.Load() {
+		if first := rg.mux.confinedForwardIdx(); first >= 0 && first < len(rg.legs) {
+			idx := rg.mux.uploadRetxPick(rg.legs, first, avoid)
+			return rg.legs[idx].tp, rg.legs[idx].fwd, rg.mux.legAt(idx), nil
+		}
+	}
 	// Directional confinement pins the forward direction to one leg by design;
 	// a retransmit must not break out of it.
 	if directional, wantDirect, dstPK, srcPK := rg.mux.dirConfig(); directional && rg.mux.forwardSender() {

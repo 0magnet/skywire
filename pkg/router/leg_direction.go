@@ -18,7 +18,7 @@ const (
 	// that collapsed has usually recovered after it.
 	legSpeedTrust = time.Minute
 	// legSpeedRecall keeps the best speed longer, or a leg that is slow after a pause looks
-	// normal. It only starts a trial, which then decides.
+	// normal.
 	legSpeedRecall = 10 * time.Minute
 	// legSpeedGain is the margin of a clearly faster leg, above the noise of one window.
 	legSpeedGain = 1.25
@@ -28,7 +28,7 @@ const (
 	legMoveInterval = 5 * time.Second
 	// legFlowFresh is how long a window counts as running, three windows of an upload.
 	legFlowFresh = 3 * uploadWindow
-	// legRetryWait is the first wait after a lost trial. It doubles up to legRetryWaitMax.
+	// legRetryWait is the first wait after a change that gained nothing. It doubles up to legRetryWaitMax.
 	legRetryWait    = legSpeedTrust
 	legRetryWaitMax = 16 * legRetryWait
 )
@@ -37,14 +37,18 @@ const (
 type legSpeed struct {
 	latest, best     float64 // bytes per second, all tunnels on the leg together
 	latestAt, bestAt time.Time
-	retryWait        time.Duration
-	retryAt          time.Time
-	even             bool // the lost trial was about as fast as the leg it left
+	alone            float64 // the last speed while nothing overflowed to another leg
+	aloneAt          time.Time
 }
 
-// legFlow is what one tunnel moved in its last window.
+// legFlowKey names the part of a leg that one tunnel uses.
+type legFlowKey struct {
+	tunnel *legDirection
+	leg    uuid.UUID
+}
+
+// legFlow is what one tunnel moved on one leg in its last window.
 type legFlow struct {
-	leg uuid.UUID
 	bps float64
 	at  time.Time
 }
@@ -54,11 +58,13 @@ type legFlow struct {
 type legSpeeds struct {
 	mu    sync.Mutex
 	legs  map[uuid.UUID]*legSpeed
-	flows map[*legDirection]legFlow
+	flows map[legFlowKey]legFlow
+	pairs map[legPair]legPairRule
 }
 
 func newLegSpeeds() *legSpeeds {
-	return &legSpeeds{legs: map[uuid.UUID]*legSpeed{}, flows: map[*legDirection]legFlow{}}
+	return &legSpeeds{legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{},
+		pairs: map[legPair]legPairRule{}}
 }
 
 func (s *legSpeeds) entryLocked(id uuid.UUID) *legSpeed {
@@ -75,16 +81,21 @@ func (s *legSpeeds) note(d *legDirection, id uuid.UUID, bps float64, now time.Ti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for other, v := range s.legs {
-		if now.Sub(v.latestAt) > legSpeedRecall && now.After(v.retryAt.Add(legRetryWaitMax)) {
+		if now.Sub(v.latestAt) > legSpeedRecall {
 			delete(s.legs, other)
 		}
 	}
-	s.flows[d] = legFlow{leg: id, bps: bps, at: now}
+	for pair, r := range s.pairs {
+		if now.Sub(r.until) > legSpeedRecall {
+			delete(s.pairs, pair)
+		}
+	}
+	s.flows[legFlowKey{d, id}] = legFlow{bps: bps, at: now}
 	total := 0.0
 	for other, f := range s.flows {
 		if now.Sub(f.at) > legFlowFresh {
 			delete(s.flows, other)
-		} else if f.leg == id {
+		} else if other.leg == id {
 			total += f.bps
 		}
 	}
@@ -102,6 +113,13 @@ func (s *legSpeeds) latestLocked(id uuid.UUID, now time.Time) float64 {
 	return 0
 }
 
+// total is the last trusted speed of a leg, all tunnels together.
+func (s *legSpeeds) total(id uuid.UUID, now time.Time) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.latestLocked(id, now)
+}
+
 // share is what tunnel d can expect of the leg beside the tunnels that use it now. It is 0
 // when the speed of the leg is unknown or too old.
 func (s *legSpeeds) share(d *legDirection, id uuid.UUID, now time.Time) float64 {
@@ -113,7 +131,7 @@ func (s *legSpeeds) share(d *legDirection, id uuid.UUID, now time.Time) float64 
 func (s *legSpeeds) shareLocked(d *legDirection, id uuid.UUID, now time.Time) float64 {
 	users := 1.0
 	for other, f := range s.flows {
-		if other != d && f.leg == id && now.Sub(f.at) <= legFlowFresh {
+		if other.tunnel != d && other.leg == id && now.Sub(f.at) <= legFlowFresh {
 			users++
 		}
 	}
@@ -137,52 +155,12 @@ func (s *legSpeeds) shownLocked(now time.Time) float64 {
 	return best
 }
 
-// flowing is what all tunnels of the session move now.
-func (s *legSpeeds) flowing(now time.Time) float64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	total := 0.0
-	for _, f := range s.flows {
-		if now.Sub(f.at) <= legFlowFresh {
-			total += f.bps
-		}
-	}
-	return total
-}
-
 // slowKnown reports whether the leg was last seen far below the session.
 func (s *legSpeeds) slowKnown(id uuid.UUID, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	latest := s.latestLocked(id, now)
 	return latest > 0 && legSpeedCollapse*latest < s.shownLocked(now)
-}
-
-// trialDue reports whether the speed of the leg is unknown and no lost trial holds it back.
-// A leg that was as fast as the other one may be tried again when that one is slow.
-func (s *legSpeeds) trialDue(id uuid.UUID, now time.Time, slow bool) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := s.legs[id]
-	return s.latestLocked(id, now) == 0 && (v == nil || !now.Before(v.retryAt) || (slow && v.even))
-}
-
-// trialLost makes the next trial of the leg wait twice as long as the last one.
-func (s *legSpeeds) trialLost(id uuid.UUID, now time.Time, even bool) time.Duration {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v := s.entryLocked(id)
-	v.retryWait = min(max(2*v.retryWait, legRetryWait), legRetryWaitMax)
-	v.retryAt, v.even = now.Add(v.retryWait), even
-	return v.retryWait
-}
-
-func (s *legSpeeds) trialWon(id uuid.UUID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v := s.legs[id]; v != nil {
-		v.retryWait, v.retryAt, v.even = 0, time.Time{}, false
-	}
 }
 
 // fastest is the leg other than current that promises tunnel d the most.

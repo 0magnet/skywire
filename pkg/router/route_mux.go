@@ -326,6 +326,9 @@ type routeMux struct {
 	// uploadLeg is the leg the upload was placed on, uuid.Nil for none. Guarded by rg.mu.
 	uploadLeg uuid.UUID
 
+	// uploadRoom is what the send path checks for room under legDirectionOn.
+	uploadRoom atomic.Pointer[uploadRoom]
+
 	// onForwardFanout is called when that latch moves. It runs with or without locks held, so
 	// it must take none.
 	onForwardFanout func(on bool, idx int, reason string)

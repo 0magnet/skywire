@@ -262,25 +262,24 @@ func TestEmuDirectSession(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // the first window service tick
 
 	var up, down []float64
+	direct := uint64(0)
 	for i := range 6 {
 		rig := rigs[i%2]
 		sentUp, sentDown := directSent(d, 0), directSent(d, 1)
 		x := rig.Transfer(emuUp, 8*emuMB, emuTimeout)
 		require.True(t, x.HashOK)
 		t.Logf("upload %d %.2f MB/s", i, 8/x.Elapsed.Seconds())
-		require.Greater(t, directSent(d, 0)-sentUp, uint64(7*emuMB), "upload %d goes direct", i)
+		direct += directSent(d, 0) - sentUp
 		up = append(up, 8/x.Elapsed.Seconds())
 		x = rig.Transfer(emuDown, 8*emuMB, emuTimeout)
 		require.True(t, x.HashOK)
 		require.Less(t, directSent(d, 1)-sentDown, uint64(emuMB), "download %d goes multihop", i)
 		down = append(down, 8/x.Elapsed.Seconds())
 	}
-	t.Logf("up %.2f down %.2f", up, down)
+	t.Logf("up %.2f down %.2f, %d of 48 MB direct", up, down, direct/emuMB)
+	require.Greater(t, direct, uint64(24*emuMB), "the direct leg carries most of the uploads")
 	require.Greater(t, directMedian(up), 3.2, "the direct path alone gives 4 MB/s without the ramp-up")
 	require.Greater(t, directMedian(down), 3.4, "the direct path alone gives 3.2 MB/s at most")
-	for _, r := range rigs[:2] {
-		require.LessOrEqual(t, len(directionMoves(r)), 1, "only the default, no trial")
-	}
 }
 
 // TestEmuDirectCollapse checks uploads leave a direct path that got slow, and the second
@@ -300,8 +299,8 @@ func TestEmuDirectCollapse(t *testing.T) {
 	}
 }
 
-// TestEmuDirectUploadsTogether checks tunnels that upload at once over one direct path do
-// not take each other for a slow leg.
+// TestEmuDirectUploadsTogether checks tunnels that upload at once share one direct path and
+// overflow onto their own multihop legs.
 func TestEmuDirectUploadsTogether(t *testing.T) {
 	rigs, shared := directSession(t, 4, 4, emuMB/2, "4x2")
 	d := emuDirectAdd(t, shared, 32*emuMB/10, 135*time.Millisecond)
@@ -321,15 +320,7 @@ func TestEmuDirectUploadsTogether(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	moves := 0
-	for _, r := range rigs[:4] {
-		moves += len(directionMoves(r))
-		for _, e := range directionMoves(r) {
-			t.Logf("%s %s", e.At.Format("05.000"), e.Reason)
-		}
-	}
-	t.Logf("28 MB in %.1f s, %d moves", time.Since(start).Seconds(), moves)
-	require.LessOrEqual(t, moves, 4, "only the default of each tunnel")
-	require.Greater(t, directSent(d, 0)-sent, uint64(27*emuMB))
-	require.Less(t, time.Since(start), 11*time.Second)
+	t.Logf("28 MB in %.1f s, %d MB direct", time.Since(start).Seconds(), (directSent(d, 0)-sent)/emuMB)
+	require.Greater(t, directSent(d, 0)-sent, uint64(14*emuMB))
+	require.Less(t, time.Since(start), 9*time.Second)
 }

@@ -90,8 +90,9 @@ func directionCarrier(t *testing.T, rig *emuRig, dir emuDir) int {
 	x := rig.Transfer(dir, n, emuTimeout)
 	require.NoError(t, x.Err)
 	require.True(t, x.HashOK)
+	t.Logf("bytes per leg %v before and %v now", before, rig.legSentBytes(end))
 	for i, sent := range rig.legSentBytes(end) {
-		if sent-before[i] > n*9/10 {
+		if sent-before[i] > n/2 {
 			return i
 		}
 	}
@@ -117,7 +118,7 @@ func directionAge(rig *emuRig, age time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, v := range s.legs {
-		v.latestAt, v.bestAt, v.retryAt = v.latestAt.Add(-age), v.bestAt.Add(-age), v.retryAt.Add(-age)
+		v.latestAt, v.bestAt, v.aloneAt = v.latestAt.Add(-age), v.bestAt.Add(-age), v.aloneAt.Add(-age)
 	}
 }
 
@@ -149,7 +150,8 @@ func TestEmuDirectionsPartAndRejoin(t *testing.T) {
 	require.Equal(t, 0, directionCarrier(t, rig, emuDown))
 }
 
-// TestEmuUploadKeepsToItsLeg checks what a trial costs when the second leg is no better.
+// TestEmuUploadKeepsToItsLeg checks a second leg that is no better never costs speed, and one
+// that is worse never becomes the first.
 func TestEmuUploadKeepsToItsLeg(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -164,8 +166,9 @@ func TestEmuUploadKeepsToItsLeg(t *testing.T) {
 			require.Empty(t, directionMoves(pinned), "a pinned direction does not move")
 			rig := directionRig(t, false, legs...)
 			placed := directionUpload(t, rig, 48*emuMB, 0, nil)
-			require.LessOrEqual(t, len(directionMoves(rig)), 2, "one trial and its way back")
-			require.Equal(t, 0, rig.A.rg.mux.confinedForwardIdx())
+			if tc.up < 4*emuMB {
+				require.Empty(t, directionMoves(rig))
+			}
 			require.Greater(t, placed.GoodputBps(), (1-tc.cost)*bare.GoodputBps())
 		})
 	}
@@ -242,8 +245,8 @@ func TestEmuDownloadLeavesCollapsedLeg(t *testing.T) {
 	}
 }
 
-// TestEmuUploadThirdLegIsSpare checks a tunnel of three legs tries its spares one at a time
-// and stays on the good one, with the download where it was.
+// TestEmuUploadThirdLegIsSpare checks a tunnel of three legs finds the good spare behind a bad one
+// and keeps the upload there, with the download where it was.
 func TestEmuUploadThirdLegIsSpare(t *testing.T) {
 	rig := directionRig(t, false, directionLeg("down", emuMB, 4*emuMB, 65*time.Millisecond),
 		directionLeg("bad", emuMB/2, emuMB, 65*time.Millisecond),

@@ -250,6 +250,12 @@ func (m *routeMux) selectConfinedForwardFor(legs []groupLeg, payload []byte,
 	if idx < 0 || idx >= len(legs) {
 		return nil, nil, -1, false
 	}
+	if m.legDirectionOn.Load() {
+		if m.tpSelector != nil && m.retxBuf != nil {
+			idx, _ = m.uploadPick(legs, idx)
+		}
+		return legs[idx].tp, legs[idx].fwd, idx, true
+	}
 	// Under sustained load, frames go to a band leg with room, else the confined leg. Re-read
 	// in-flight per frame, or the stride collapses onto the confined leg.
 	if m.tpSelector != nil && m.retxBuf != nil && m.sackEnabled && m.forwardFanoutActive() {

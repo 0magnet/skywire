@@ -404,6 +404,10 @@ func (m *routeMux) signalWindow() {
 func (m *routeMux) sendWindowBlocked(legs []groupLeg) bool {
 	if !ForwardSpill() {
 		if idx := m.confinedForwardIdx(); idx >= 0 && m.forwardSender() {
+			if m.legDirectionOn.Load() {
+				_, room := m.uploadPick(legs, idx)
+				return !room
+			}
 			if m.forwardFanoutActive() {
 				return !m.forwardFanoutRoom(legs, idx)
 			}
