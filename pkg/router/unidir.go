@@ -499,6 +499,23 @@ func (m *routeMux) forwardRetxLeg(legs []groupLeg) int {
 	return best
 }
 
+// forwardAckLeg is the leg for the acks of a download that the uploading end receives. It is cur
+// unless an upload waits there, as the download stops until they arrive. Caller holds rg.mu.
+func (m *routeMux) forwardAckLeg(legs []groupLeg, cur int) int {
+	if len(legs) < 2 || cur >= len(legs) || legs[cur].tp == nil || m.retxBuf == nil || !m.forwardSender() {
+		return cur
+	}
+	waits := float64(m.retxBuf.Owed(legs[cur].tp.Entry.ID)) / float64(time.Millisecond)
+	if waits <= 0 {
+		return cur
+	}
+	best := m.forwardRetxLeg(legs)
+	if best < 0 || waits <= m.knRatio(routersettings.UnidirFanoutMaxSkew)*m.legArrivalMs(legs[best].tp) {
+		return cur
+	}
+	return best
+}
+
 // selectByDirection picks a leg of the wanted class, preferring active ready, active, ready
 // standby, then any (#4311, #4319). ok is false only with no leg of that class.
 func (m *routeMux) selectByDirection(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) (*transport.ManagedTransport, routing.Rule, int, bool) {

@@ -22,7 +22,7 @@ func (rg *RouteGroup) sendSACK() error {
 	}
 	// The primary leg carries the SACK (control channel) unless it has gone
 	// silent inbound while another leg has not — see routeMux.sackLeg.
-	i := rg.mux.sackLeg(routersettings.SackLegSilence.Duration(), time.Now().UnixNano())
+	i := rg.mux.forwardAckLeg(rg.legs, rg.mux.sackLeg(routersettings.SackLegSilence.Duration(), time.Now().UnixNano()))
 	if i >= len(rg.legs) || rg.legs[i].tp == nil || rg.legs[i].fwd == nil {
 		i = 0
 	}

@@ -97,3 +97,27 @@ func TestEmuUploadUsesTheFasterLeg(t *testing.T) {
 		}
 	}
 }
+
+// TestEmuDownloadBesideStuckUpload checks a download goes on while the leg of its acks holds
+// seconds of an upload.
+func TestEmuDownloadBesideStuckUpload(t *testing.T) {
+	for _, adaptive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "none", true: "adaptive"}[adaptive], func(t *testing.T) {
+			t.Parallel()
+			rig := deepRig(t, adaptive, 15*emuMB/10, emuMB)
+			pathLatencySet(rig, 0, 140)
+			pathLatencySet(rig, 1, 180)
+			require.True(t, rig.Transfer(emuUp, 4*emuMB, emuTimeout).HashOK)
+			rig.A.conns[0].Egress().RateSet(emuMB / 20)
+			up := make(chan *emuTransfer, 1)
+			go func() { up <- rig.Transfer(emuUp, 8*emuMB, 4*emuTimeout) }()
+			time.Sleep(700 * time.Millisecond)
+			down := rig.Transfer(emuDown, 10*emuMB, 4*emuTimeout)
+			require.True(t, down.HashOK)
+			u := <-up
+			require.True(t, u.HashOK)
+			t.Logf("down %.1f s, up %.1f s", down.Elapsed.Seconds(), u.Elapsed.Seconds())
+			require.Less(t, down.Elapsed, 7*time.Second)
+		})
+	}
+}
