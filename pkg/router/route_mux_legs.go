@@ -139,7 +139,7 @@ func (m *routeMux) assertPrimaryLocked() (wasStandby bool) {
 		return false
 	}
 	wasStandby = m.legs[0].standby
-	m.legs[0].ready, m.legs[0].standby = true, false
+	m.legs[0].ready, m.legs[0].standby, m.legs[0].spare = true, false, false
 	return wasStandby
 }
 
@@ -167,7 +167,7 @@ func (m *routeMux) legReadyAt(idx int) bool {
 	if idx >= len(m.legs) {
 		return idx == 0
 	}
-	return m.legs[idx].ready && !m.legs[idx].standby
+	return m.legs[idx].sendable()
 }
 
 // legSelectableIgnoringStandby is legReadyAt without the standby exclusion, for
@@ -194,7 +194,7 @@ func (m *routeMux) setLegStandby(idx int, standby bool) {
 	for len(m.legs) <= idx {
 		m.addLegLocked(uuid.Nil)
 	}
-	m.legs[idx].standby = standby
+	m.legs[idx].standby, m.legs[idx].spare = standby, false
 	m.legMu.Unlock()
 	m.signalWindow()
 }
@@ -296,4 +296,17 @@ func (m *routeMux) sampleGoodput(c *legCounters, sent, recv uint64, now int64) {
 	c.lastRateSentBytes = sent
 	c.lastRateRecvBytes = recv
 	c.lastRateNano = now
+}
+
+// sendable reports whether this end may send on the leg. Caller holds legMu.
+func (l *muxLeg) sendable() bool { return l.ready && (!l.standby || l.spare) }
+
+// setLegSpare makes a standby leg one for downloads only.
+func (m *routeMux) setLegSpare(idx int) {
+	m.legMu.Lock()
+	if idx > 0 && idx < len(m.legs) {
+		m.legs[idx].spare = m.legs[idx].standby
+	}
+	m.legMu.Unlock()
+	m.signalWindow()
 }

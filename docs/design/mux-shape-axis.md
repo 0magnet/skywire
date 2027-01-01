@@ -113,28 +113,19 @@ Since 2026-12-30 a routing policy can name a shape too, in the `session_shape`
 of its decision. `preset:adaptive`, the default policy, asks for `4x2`. An
 explicit `mux.shape` wins over it, and `auto` means the policy's shape if there
 is one. Under a policy shape one leg of a tunnel is active and the others are
-spares. The client measures what each leg gives the upload and the download, and
-places each direction on the faster leg (`pkg/router/leg_direction.go`). Both on
-one leg is two-way flow. An upload moves alone, because the exit takes it on a
-spare leg too. A download moves when its leg goes back to the pool, because the
-exit always sends on its first leg. The mux events are `upload_moved` and
-`download_moved`.
+spares for the download, which the exit sends. The client sends an upload over
+all of them, with the code that serves a tunnel without a policy
+(`pkg/router/unidir.go`). Small writes go over the leg with the lowest latency,
+and an upload that keeps its window full for 300 ms uses the others too. The
+client also measures what each leg gives the download
+(`pkg/router/leg_direction.go`). A download that gets slow moves when its leg
+goes back to the pool, because the exit always sends on its first leg. The mux
+event is `download_moved`.
 
 With a direct transport to the exit each tunnel holds one multihop leg first and
 one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
-direct transport, because only uploads ride it. An upload starts on the direct
-leg and leaves it when it measures slow. All tunnels of a session use one record
-of the speeds. A dial with a hop floor above 1 gets no direct leg.
-
-An upload fills its first leg, and what that leg has no room for goes to the
-best other leg, spares included (`pkg/router/leg_direction_overflow.go`). A
-frame overflows only if it arrives no later than behind the queue of the first
-leg, because the exit delivers in order. So both legs are measured while the
-upload runs, and the one that is at least 1.25 times as fast becomes the first.
-Two legs that together are slower than the first one alone stop sharing for a
-minute or more. The mux events are `forward_confined` and `forward_fanout`. A
-frame that is sent again takes the other leg. Frames that are overdue on a leg
-mark it as slow at once, and what it still holds goes out again on the other leg.
+direct transport, because no download rides it. All tunnels of a session use one
+record of the speeds. A dial with a hop floor above 1 gets no direct leg.
 
 Downloads are spread by the app (`pkg/skysocks/tunnel_parallel_pick.go`). One
 that starts beside another counts as 4 MiB at half the best peak rate, and

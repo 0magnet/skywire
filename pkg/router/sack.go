@@ -175,9 +175,6 @@ type retxEntry struct {
 	// tried lists the transports this sequence has been sent on since its
 	// retransmits last cycled through every ready leg (see TriedTps).
 	tried []uuid.UUID
-	// movedAt is when the last copy went out on another transport than movedFrom.
-	movedAt   time.Time
-	movedFrom uuid.UUID
 }
 
 // retxBackoffMaxShift caps per-entry backoff at threshold×2^this, bounding waste when the
@@ -201,21 +198,14 @@ type retxBuffer struct {
 	// Nil is unknown.
 	heldByTp  map[uuid.UUID]int64
 	ackedByTp map[uuid.UUID]uint64
-	// leftByTp counts bytes of which the other copy counts. The copy on this transport is still
-	// in its queue.
-	leftByTp map[uuid.UUID]uint64
-	// latencyByTp is the idle round trip, set for the legs of a placed upload.
-	latencyByTp map[uuid.UUID]time.Duration
 }
 
 func newRetxBuffer(capacity int) *retxBuffer {
 	return &retxBuffer{
-		entries:     make(map[uint32]*retxEntry),
-		capacity:    capacity,
-		heldByTp:    make(map[uuid.UUID]int64),
-		ackedByTp:   make(map[uuid.UUID]uint64),
-		leftByTp:    make(map[uuid.UUID]uint64),
-		latencyByTp: make(map[uuid.UUID]time.Duration),
+		entries:   make(map[uint32]*retxEntry),
+		capacity:  capacity,
+		heldByTp:  make(map[uuid.UUID]int64),
+		ackedByTp: make(map[uuid.UUID]uint64),
 	}
 }
 
@@ -265,22 +255,8 @@ func (rb *retxBuffer) subHeld(tp uuid.UUID, n int) {
 // acked retires a purged entry: its bytes leave the leg's in-flight and join
 // the leg's delivered total. Caller holds rb.mu.
 func (rb *retxBuffer) acked(e *retxEntry) {
-	n := len(e.data)
-	rb.subHeld(e.tpID, n)
-	// Too early for the second copy, so the first one arrived and its leg gets the credit.
-	if !e.movedAt.IsZero() && time.Since(e.movedAt) < rb.latencyByTp[e.tpID] {
-		rb.leftByTp[e.tpID] += uint64(n)
-		rb.ackedByTp[e.movedFrom] += uint64(n)
-		return
-	}
-	rb.ackedByTp[e.tpID] += uint64(n)
-}
-
-// LatencySet records the round trip of the idle tp, which tells the acks of two copies apart.
-func (rb *retxBuffer) LatencySet(tp uuid.UUID, latency time.Duration) {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	rb.latencyByTp[tp] = latency
+	rb.subHeld(e.tpID, len(e.data))
+	rb.ackedByTp[e.tpID] += uint64(len(e.data))
 }
 
 // HeldBytes returns, for each transport id, the bytes still unacknowledged
@@ -303,13 +279,6 @@ func (rb *retxBuffer) AckedBytes(tp uuid.UUID) uint64 {
 	return rb.ackedByTp[tp]
 }
 
-// LeftBytes returns the cumulative bytes sent on tp of which the copy elsewhere counts.
-func (rb *retxBuffer) LeftBytes(tp uuid.UUID) uint64 {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	return rb.leftByTp[tp]
-}
-
 // SetTpID re-tags seq's last-send transport (a retransmit moved it). No-op for
 // a seq no longer held.
 func (rb *retxBuffer) SetTpID(seq uint32, tpID uuid.UUID) {
@@ -318,11 +287,9 @@ func (rb *retxBuffer) SetTpID(seq uint32, tpID uuid.UUID) {
 	if e, ok := rb.entries[seq]; ok && e.tpID != tpID {
 		rb.subHeld(e.tpID, len(e.data))
 		rb.heldByTp[tpID] += int64(len(e.data))
-		rb.leftByTp[e.tpID] += uint64(len(e.data))
 		if e.tpID != uuid.Nil && !slices.Contains(e.tried, e.tpID) {
 			e.tried = append(e.tried, e.tpID)
 		}
-		e.movedFrom, e.movedAt = e.tpID, time.Now()
 		e.tpID = tpID
 	}
 }

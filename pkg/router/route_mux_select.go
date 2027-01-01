@@ -250,12 +250,6 @@ func (m *routeMux) selectConfinedForwardFor(legs []groupLeg, payload []byte,
 	if idx < 0 || idx >= len(legs) {
 		return nil, nil, -1, false
 	}
-	if m.legDirectionOn.Load() {
-		if m.tpSelector != nil && m.retxBuf != nil {
-			idx, _ = m.uploadPick(legs, idx)
-		}
-		return legs[idx].tp, legs[idx].fwd, idx, true
-	}
 	// Under sustained load, frames go to a band leg with room, else the confined leg. Re-read
 	// in-flight per frame, or the stride collapses onto the confined leg.
 	if m.tpSelector != nil && m.retxBuf != nil && m.sackEnabled && m.forwardFanoutActive() {
@@ -336,14 +330,6 @@ func (m *routeMux) forwardLatencies(legs []groupLeg, cand []int) ([]float64, boo
 // parked incumbents drop at once as a rehome. Caller holds rg.mu.
 func (m *routeMux) confinedForwardLeg(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) int {
 	now := time.Now().UnixNano()
-	if m.uploadLeg != uuid.Nil {
-		if idx := m.uploadLegIdx(legs); idx >= 0 {
-			m.confinedFwdIdx = idx
-			m.confinedFwdCur.Store(int64(idx))
-			return idx
-		}
-		m.uploadLegForget() // the chain may come back as a spare
-	}
 	if m.confinedFwdIdx >= 0 && m.confinedFwdIdx < len(legs) &&
 		now-m.confinedFwdAtNano < int64(confinedForwardRefresh) {
 		if tp := legs[m.confinedFwdIdx].tp; tp != nil && !tp.Closed() && m.legReadyAt(m.confinedFwdIdx) {

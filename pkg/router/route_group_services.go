@@ -735,6 +735,5 @@ func (rg *RouteGroup) windowServiceFn(_ time.Duration) {
 	legs := append([]groupLeg(nil), rg.legs...)
 	rg.mu.Unlock()
 	rg.mux.refreshLegWindows(legs)
-	rg.uploadPlace(time.Now())
 	rg.mux.signalWindow()
 }

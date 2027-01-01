@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -312,7 +314,7 @@ func (m *routeMux) forwardFanoutStep(nowNano int64, qualifies bool, engage, rele
 // forwardFanoutActive reports whether fanned out and expires the latch here, since a group
 // that stops uploading stops calling waitSendWindow.
 func (m *routeMux) forwardFanoutActive() bool {
-	if m.legDirectionOn.Load() || !m.fwdFan.on.Load() {
+	if !m.fwdFan.on.Load() {
 		return false
 	}
 	on, changed := m.forwardFanoutStep(time.Now().UnixNano(), false,
@@ -334,7 +336,7 @@ func (m *routeMux) noteFanoutChange(on bool, reason string) {
 // noteForwardLoad feeds the confined leg's window state to the latch. waitSendWindow calls
 // it without the group's mu, after refreshing in-flight estimates.
 func (m *routeMux) noteForwardLoad(legs []groupLeg) {
-	if m.legDirectionOn.Load() || !m.forwardSender() || m.tpSelector == nil {
+	if !m.forwardSender() || m.tpSelector == nil {
 		return
 	}
 	idx := m.confinedForwardIdx()
@@ -440,6 +442,21 @@ func (m *routeMux) forwardFanoutRoom(legs []groupLeg, cur int) bool {
 		}
 	}
 	return false
+}
+
+// forwardRetxLeg is the fastest band leg with room that is not on avoid, or -1. A retransmit
+// queued behind a full leg blocks the reader of the acks. Caller holds rg.mu.
+func (m *routeMux) forwardRetxLeg(legs []groupLeg, avoid uuid.UUID) int {
+	if m.tpSelector == nil || m.retxBuf == nil || !m.forwardFanoutActive() {
+		return -1
+	}
+	m.feedInflight(legs)
+	for _, idx := range m.forwardFanoutLegs(legs, m.confinedForwardIdx()) {
+		if legs[idx].tp.Entry.ID != avoid && !m.tpSelector.Saturated(idx) {
+			return idx
+		}
+	}
+	return -1
 }
 
 // selectByDirection picks a leg of the wanted class, preferring active ready, active, ready

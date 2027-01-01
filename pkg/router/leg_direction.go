@@ -1,6 +1,6 @@
 // Package router pkg/router/leg_direction.go c2-net-routing
 //
-// Places each direction of a policy shaped tunnel on the leg that measured fastest for it.
+// Places the download of a policy shaped tunnel on the leg that measured fastest for it.
 package router
 
 import (
@@ -24,21 +24,19 @@ const (
 	legSpeedGain = 1.25
 	// legSpeedCollapse is the drop that is not explained by noise or ramp-up.
 	legSpeedCollapse = 2.0
-	// legMoveInterval is the least time between two decisions to move a direction.
+	// legMoveInterval is the least time between two decisions to move a download.
 	legMoveInterval = 5 * time.Second
-	// legFlowFresh is how long a window counts as running, three windows of an upload.
-	legFlowFresh = 3 * uploadWindow
+	// legFlowFresh is how long a window counts as running.
+	legFlowFresh = 1500 * time.Millisecond
 	// legRetryWait is the first wait after a change that gained nothing. It doubles up to legRetryWaitMax.
 	legRetryWait    = legSpeedTrust
 	legRetryWaitMax = 16 * legRetryWait
 )
 
-// legSpeed is what one leg has shown in one direction while the sender wanted more.
+// legSpeed is what one leg has shown with a download that fills it.
 type legSpeed struct {
 	latest, best     float64 // bytes per second, all tunnels on the leg together
 	latestAt, bestAt time.Time
-	alone            float64 // the last speed while nothing overflowed to another leg
-	aloneAt          time.Time
 }
 
 // legFlowKey names the part of a leg that one tunnel uses.
@@ -56,15 +54,14 @@ type legFlow struct {
 // legSpeeds is keyed by first-hop transport, so a leg that leaves and returns is known. All
 // tunnels of a session use the same one. Leaf lock.
 type legSpeeds struct {
-	mu    sync.Mutex
-	legs  map[uuid.UUID]*legSpeed
-	flows map[legFlowKey]legFlow
-	pairs map[legPair]legPairRule
+	createdAt time.Time
+	mu        sync.Mutex
+	legs      map[uuid.UUID]*legSpeed
+	flows     map[legFlowKey]legFlow
 }
 
-func newLegSpeeds() *legSpeeds {
-	return &legSpeeds{legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{},
-		pairs: map[legPair]legPairRule{}}
+func newLegSpeeds(now time.Time) *legSpeeds {
+	return &legSpeeds{createdAt: now, legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{}}
 }
 
 func (s *legSpeeds) entryLocked(id uuid.UUID) *legSpeed {
@@ -83,11 +80,6 @@ func (s *legSpeeds) note(d *legDirection, id uuid.UUID, bps float64, now time.Ti
 	for other, v := range s.legs {
 		if now.Sub(v.latestAt) > legSpeedRecall {
 			delete(s.legs, other)
-		}
-	}
-	for pair, r := range s.pairs {
-		if now.Sub(r.until) > legSpeedRecall {
-			delete(s.pairs, pair)
 		}
 	}
 	s.flows[legFlowKey{d, id}] = legFlow{bps: bps, at: now}
@@ -111,13 +103,6 @@ func (s *legSpeeds) latestLocked(id uuid.UUID, now time.Time) float64 {
 		return v.latest
 	}
 	return 0
-}
-
-// total is the last trusted speed of a leg, all tunnels together.
-func (s *legSpeeds) total(id uuid.UUID, now time.Time) float64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.latestLocked(id, now)
 }
 
 // share is what tunnel d can expect of the leg beside the tunnels that use it now. It is 0
@@ -179,36 +164,25 @@ func (s *legSpeeds) fastest(d *legDirection, legs []uuid.UUID, current uuid.UUID
 // legSpeedText prints a speed for the reason of a mux event.
 func legSpeedText(bps float64) string { return fmt.Sprintf("%.2f MB/s", bps/1e6) }
 
-// legSpeedSession is what the tunnels of one app to one exit measured.
-type legSpeedSession struct {
-	createdAt        time.Time
-	upload, download *legSpeeds
-}
-
-func newLegSpeedSession(now time.Time) *legSpeedSession {
-	return &legSpeedSession{createdAt: now, upload: newLegSpeeds(), download: newLegSpeeds()}
-}
-
-// legDirection is the state that places both directions of one tunnel.
+// legDirection is the state that places the download of one tunnel.
 type legDirection struct {
 	mu       sync.Mutex
-	session  *legSpeedSession
-	movedAt  time.Time // the last move of either direction
-	upload   uploadPlacement
+	session  *legSpeeds
+	movedAt  time.Time // the last move
 	download downloadPlacement
 }
 
 // speedsLocked is the session's record. A tunnel has its own until legSpeedsShare joins it.
-func (d *legDirection) speedsLocked(now time.Time) *legSpeedSession {
+func (d *legDirection) speedsLocked(now time.Time) *legSpeeds {
 	if d.session == nil {
-		d.session = newLegSpeedSession(now)
+		d.session = newLegSpeeds(now)
 	}
 	return d.session
 }
 
 // legSpeedsShare gives the tunnels of a session one record, the oldest of theirs.
 func legSpeedsShare(active []*RouteGroup, now time.Time) {
-	var oldest *legSpeedSession
+	var oldest *legSpeeds
 	for _, g := range active {
 		g.direction.mu.Lock()
 		if s := g.direction.speedsLocked(now); oldest == nil || s.createdAt.Before(oldest.createdAt) {
@@ -223,7 +197,7 @@ func legSpeedsShare(active []*RouteGroup, now time.Time) {
 	}
 }
 
-// legDirectionMeasured reports whether this end places the directions. Only the client of a
+// legDirectionMeasured reports whether this end places the download. Only the client of a
 // policy shaped tunnel does, and an operator's direction pin turns it off.
 func (rg *RouteGroup) legDirectionMeasured() bool {
 	return rg.initiator && rg.mux != nil && rg.mux.isDirectional() && rg.mux.sackEnabled &&

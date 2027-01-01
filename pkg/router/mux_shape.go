@@ -272,7 +272,7 @@ func (rg *RouteGroup) policyShape() string {
 }
 
 // setSessionShape records the routing policy's shape for this tunnel's session. Legs past
-// the first are then warm spares, and leg_direction.go may use one for a direction.
+// the first are then spares for the download.
 func (rg *RouteGroup) setSessionShape(shape string) {
 	if _, err := parseShape(shape); err != nil {
 		rg.logger.WithError(err).Warnf("Ignoring the routing policy's session shape %q", shape)
@@ -287,7 +287,8 @@ func (rg *RouteGroup) setSessionShape(shape string) {
 	}
 }
 
-// parkSpareLeg parks a leg just taken from the pool when the policy's shape wants spares.
+// parkSpareLeg keeps the downloads off a leg just taken from the pool when the policy has a
+// shape. Uploads use it like the first one.
 func (rg *RouteGroup) parkSpareLeg(id uuid.UUID) {
 	rg.mu.Lock()
 	spares := rg.sessionShape != ""
@@ -299,8 +300,8 @@ func (rg *RouteGroup) parkSpareLeg(id uuid.UUID) {
 	if !ok {
 		return
 	}
+	rg.mux.setLegSpare(idx)
 	rg.sendLegStateByID(id, true)
-	rg.resendHeldOn([]uuid.UUID{id}, "spare")
 	rg.noteLegEvent(MuxEventLegParked, "session shape: this leg is a warm spare",
 		MuxByAdaptive, idx, rg.legCount(), tp, nil)
 }

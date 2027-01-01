@@ -2,7 +2,10 @@
 package router
 
 import (
+	"cmp"
 	"fmt"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +20,12 @@ const (
 	// transfer never gets there.
 	downloadSlowWindows = 4
 )
+
+// legMove is a decision to move the download to another leg.
+type legMove struct {
+	to     uuid.UUID
+	reason string
+}
 
 // downloadPlacement decides which leg the download rides. Guarded by legDirection.mu. The
 // exit never leaves its first leg, so a download moves when its leg goes back to the pool.
@@ -36,7 +45,7 @@ type downloadPlacement struct {
 // downloadSample folds the payload each leg delivered so far into the speed of the leg that
 // carries the download.
 func (d *legDirection) downloadSample(now time.Time, payload map[uuid.UUID]uint64, floor float64) {
-	p, speeds := &d.download, d.speedsLocked(now).download
+	p, speeds := &d.download, d.speedsLocked(now)
 	elapsed := now.Sub(p.windowAt)
 	if elapsed < downloadWindow {
 		return
@@ -86,7 +95,7 @@ func (p *downloadPlacement) level() float64 {
 // downloadStep returns why the download should leave its leg, if it should. session is what
 // all tunnels to this exit receive, because tunnels that share a line are all slower.
 func (d *legDirection) downloadStep(now time.Time, legs []uuid.UUID, session float64) (legMove, bool) {
-	p, speeds := &d.download, d.speedsLocked(now).download
+	p, speeds := &d.download, d.speedsLocked(now)
 	if p.windows < downloadSlowWindows || p.moving ||
 		now.Sub(d.movedAt) < legMoveInterval || now.Before(p.retryAt) {
 		return legMove{}, false
@@ -147,25 +156,44 @@ func downloadPlace(active []*RouteGroup, now time.Time, frozen bool) bool {
 		return false
 	}
 	for _, g := range placed {
-		s := g.uploadSampleRead()
+		legs := g.downloadLegs()
 		g.direction.mu.Lock()
 		from := g.direction.download.leg
-		move, due := g.direction.downloadStep(now, s.legs, session)
+		move, due := g.direction.downloadStep(now, legs, session)
 		g.direction.mu.Unlock()
 		if due {
-			g.downloadMove(from, s.current, move)
+			g.downloadMove(from, move)
 			return true
 		}
 	}
 	return false
 }
 
-// downloadMove hands the slow leg back to the pool. The upload leaves it first, because the
-// exit gives frames that arrive on it after that to another group.
-func (rg *RouteGroup) downloadMove(from, upload uuid.UUID, move legMove) {
-	if upload == from {
-		rg.uploadMove(upload, legMove{to: move.to, reason: "the leg goes back to the pool, " + move.reason})
+// downloadLegs lists the legs a download may use, lowest latency first.
+func (rg *RouteGroup) downloadLegs() []uuid.UUID {
+	rg.mu.Lock()
+	defer rg.mu.Unlock()
+	var out []uuid.UUID
+	latency := map[uuid.UUID]float64{}
+	for i, lg := range rg.legs {
+		if lg.tp == nil || lg.tp.Closed() || lg.fwd == nil || !rg.mux.legSelectableIgnoringStandby(i) {
+			continue
+		}
+		id := lg.tp.Entry.ID
+		if _, held := rg.adaptiveParkHeld(id); held {
+			continue
+		}
+		if latency[id] = rg.legEndToEndLatencyMs(id); latency[id] <= 0 {
+			latency[id] = math.Inf(1)
+		}
+		out = append(out, id)
 	}
+	slices.SortStableFunc(out, func(a, b uuid.UUID) int { return cmp.Compare(latency[a], latency[b]) })
+	return out
+}
+
+// downloadMove hands the slow leg back to the pool.
+func (rg *RouteGroup) downloadMove(from uuid.UUID, move legMove) {
 	prev, _ := rg.legByID(from)
 	_, err := rg.splitLeg(from, move.reason)
 	rg.direction.mu.Lock()
@@ -184,7 +212,7 @@ func (rg *RouteGroup) downloadMove(from, upload uuid.UUID, move legMove) {
 // ago, so the leg that a download just left is not taken back at once.
 func (rg *RouteGroup) downloadSlowKnown(id uuid.UUID, now time.Time) bool {
 	rg.direction.mu.Lock()
-	speeds := rg.direction.speedsLocked(now).download
+	speeds := rg.direction.speedsLocked(now)
 	rg.direction.mu.Unlock()
 	return speeds.slowKnown(id, now)
 }

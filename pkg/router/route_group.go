@@ -324,10 +324,8 @@ type RouteGroup struct {
 	// on a RATE rather than on "any delta at all" (see poolLoadSignal).
 	poolBytesAt time.Time
 
-	// direction places the upload and the download on the legs, and uploadWriters measures the
-	// demand of the upload (leg_direction.go).
-	direction     legDirection
-	uploadWriters writerMeter
+	// direction places the download on the legs (leg_direction.go).
+	direction legDirection
 
 	// dirFanoutTicks throttles the directional confinement/fan-out summary logged
 	// by legDataProgressServiceFn (see there) so a busy download does not spam it.
@@ -558,10 +556,6 @@ func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 
 	// Wake the service loops before the send-window wait, so the window is being refreshed.
 	rg.signalServiceWake()
-	if rg.mux != nil && rg.mux.legDirectionOn.Load() {
-		rg.uploadWriters.start()
-		defer rg.uploadWriters.stop()
-	}
 
 	for n < len(p) {
 		// Wait while every ready leg is at its send window, so a slow leg is not overfilled. The

@@ -125,9 +125,6 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 		return shapeVerdictAuto
 	}
 	legSpeedsShare(live, now)
-	for _, g := range live {
-		g.uploadPlace(time.Now()) // an idle tunnel has no other tick, and its next request has to go right
-	}
 	frozen := live[0].knobs().Bool(routersettings.MuxShapeHold)
 	if downloadPlace(live, now, frozen) {
 		return shapeVerdictMoved

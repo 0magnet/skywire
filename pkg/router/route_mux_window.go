@@ -34,7 +34,7 @@ func (m *routeMux) rebuildWeights(legs []groupLeg) {
 			deltas[i] = float64(delta)
 			// Standby legs get zero weight, or a frame on one stalls the reorder frontier. Bytes are
 			// still sampled so a promotion starts fresh.
-			active[i] = !lc.standby
+			active[i] = !lc.standby || lc.spare
 		}
 		// Count shared-bottleneck legs as one pipe (RFC 8382). One representative gets the group's
 		// total and the rest zero, so it is not over-subscribed.
@@ -216,7 +216,7 @@ func (m *routeMux) refreshLegWindows(legs []groupLeg) {
 			if hi := float64(EcfMaxWindowBytes()); cwnd > hi {
 				cwnd = hi
 			}
-			ready := lc.ready && !lc.standby
+			ready := lc.sendable()
 			states[i] = ecfLegState{
 				rttMs:      lc.ecfRttMs,
 				rttMinMs:   lc.ecfRttMinMs,
@@ -404,10 +404,6 @@ func (m *routeMux) signalWindow() {
 func (m *routeMux) sendWindowBlocked(legs []groupLeg) bool {
 	if !ForwardSpill() {
 		if idx := m.confinedForwardIdx(); idx >= 0 && m.forwardSender() {
-			if m.legDirectionOn.Load() {
-				_, room := m.uploadPick(legs, idx)
-				return !room
-			}
 			if m.forwardFanoutActive() {
 				return !m.forwardFanoutRoom(legs, idx)
 			}

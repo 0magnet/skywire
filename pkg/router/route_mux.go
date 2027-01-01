@@ -69,6 +69,9 @@ type muxLeg struct {
 	// standby keeps the leg installed but out of the send set. Leg 0 is never
 	// standby. Guarded by legMu.
 	standby bool
+	// spare marks a standby leg that is one only for downloads, which the peer sends. This end
+	// sends on it like on an active leg. Guarded by legMu.
+	spare bool
 	// group is the shared-bottleneck group id (RFC 8382), a leg index, or
 	// noLegGroup when the leg is its own group. Guarded by legMu.
 	group int
@@ -318,16 +321,6 @@ type routeMux struct {
 	// fwdFan latches forward fan-out, where siblings carry overflow while a sustained upload
 	// fills the confined leg's window (unidir.go).
 	fwdFan forwardFanout
-
-	// legDirectionOn is set while leg_direction.go places the directions. Atomic because
-	// waitSendWindow reads it without rg.mu.
-	legDirectionOn atomic.Bool
-
-	// uploadLeg is the leg the upload was placed on, uuid.Nil for none. Guarded by rg.mu.
-	uploadLeg uuid.UUID
-
-	// uploadRoom is what the send path checks for room under legDirectionOn.
-	uploadRoom atomic.Pointer[uploadRoom]
 
 	// onForwardFanout is called when that latch moves. It runs with or without locks held, so
 	// it must take none.

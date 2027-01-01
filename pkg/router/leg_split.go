@@ -101,9 +101,6 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 	if idx := rg.legIndexLocked(id); idx >= 0 {
 		fwd, tp = rg.legs[idx].fwd, rg.legs[idx].tp
 	}
-	if rg.mux.uploadLeg == id {
-		rg.mux.uploadLegForget()
-	}
 	rg.mu.Unlock()
 	// A group's LAST leg is the group: splitting it off would leave the app's
 	// session with no route at all, which is a close, not a split.

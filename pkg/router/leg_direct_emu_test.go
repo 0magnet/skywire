@@ -251,8 +251,8 @@ func TestShapeGivesADirectTunnelAMultihopLeg(t *testing.T) {
 	}
 }
 
-// TestEmuDirectSession checks uploads go direct and downloads multihop from the first
-// transfer on, each at least as fast as the better path of its direction.
+// TestEmuDirectSession checks uploads use both legs and downloads only the multihop one, and
+// the downloads are faster than the direct path.
 func TestEmuDirectSession(t *testing.T) {
 	rigs, shared := directSession(t, 2, 4, 5*emuMB, "2x2")
 	d := emuDirectAdd(t, shared, 32*emuMB/10, 135*time.Millisecond)
@@ -280,23 +280,6 @@ func TestEmuDirectSession(t *testing.T) {
 	require.Greater(t, direct, uint64(24*emuMB), "the direct leg carries most of the uploads")
 	require.Greater(t, directMedian(up), 3.2, "the direct path alone gives 4 MB/s without the ramp-up")
 	require.Greater(t, directMedian(down), 3.4, "the direct path alone gives 3.2 MB/s at most")
-}
-
-// TestEmuDirectCollapse checks uploads leave a direct path that got slow, and the second
-// tunnel does not go back to it.
-func TestEmuDirectCollapse(t *testing.T) {
-	rigs, shared := directSession(t, 2, 4, 4*emuMB, "2x2")
-	d := emuDirectAdd(t, shared, 32*emuMB/10, 135*time.Millisecond)
-	directConverge(rigs)
-	defer directTick(rigs)()
-	require.True(t, rigs[0].Transfer(emuUp, 8*emuMB, emuTimeout).HashOK)
-	d.conns[0].Egress().RateSet(emuMB / 2)
-	for i := range 4 {
-		x := rigs[i%2].Transfer(emuUp, 12*emuMB, emuTimeout)
-		require.True(t, x.HashOK)
-		t.Logf("tunnel %d %.2f MB/s %v", i%2, 12/x.Elapsed.Seconds(), len(directionMoves(rigs[i%2])))
-		require.Less(t, x.Elapsed, 12*time.Second, "the direct path alone needs 24 s")
-	}
 }
 
 // TestEmuDirectUploadsTogether checks tunnels that upload at once share one direct path and
