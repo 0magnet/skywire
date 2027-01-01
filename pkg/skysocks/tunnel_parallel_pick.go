@@ -69,14 +69,20 @@ func tunnelPathNext(before tunnelPath, t proxystatus.Tunnel) tunnelPath {
 	return next
 }
 
-// applyTunnelPaths updates the path of every live tunnel from a snapshot.
-func (c *Client) applyTunnelPaths(snap proxystatus.Snapshot) {
+// tunnelsByPort is the tunnels of a snapshot that have a local port.
+func tunnelsByPort(snap proxystatus.Snapshot) map[routing.Port]proxystatus.Tunnel {
 	tunnels := make(map[routing.Port]proxystatus.Tunnel, len(snap.Tunnels))
 	for _, t := range snap.Tunnels {
 		if t.LocalPort != 0 {
 			tunnels[routing.Port(t.LocalPort)] = t
 		}
 	}
+	return tunnels
+}
+
+// applyTunnelPaths updates the path of every live tunnel from a snapshot.
+func (c *Client) applyTunnelPaths(snap proxystatus.Snapshot) {
+	tunnels := tunnelsByPort(snap)
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
 	now := time.Now()

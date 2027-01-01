@@ -35,6 +35,13 @@ type legUpload struct {
 	at  time.Time
 }
 
+// noteUploadRates takes only the upload speeds from a snapshot.
+func (c *Client) noteUploadRates(snap proxystatus.Snapshot) {
+	c.sessionsMu.Lock()
+	defer c.sessionsMu.Unlock()
+	c.applyUploadRates(tunnelsByPort(snap), time.Now())
+}
+
 // applyUploadRates notes the speeds in a snapshot, and the legs of each tunnel. The caller
 // holds sessionsMu.
 func (c *Client) applyUploadRates(tunnels map[routing.Port]proxystatus.Tunnel, now time.Time) {

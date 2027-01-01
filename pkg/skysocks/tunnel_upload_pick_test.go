@@ -109,3 +109,25 @@ func TestPickUploadTargetServesDownloads(t *testing.T) {
 	c.uploadTargets[uploadHost] = u
 	require.Same(t, c.sessions[1], c.pickSessionTo(uploadHost))
 }
+
+// TestUploadEndedKeepsPriors checks the end of an upload brings its speed at once, and leaves
+// what the picks of other streams use until the next refresh.
+func TestUploadEndedKeepsPriors(t *testing.T) {
+	c, _ := uploadSession(t)
+	meter := c.recvStamp[c.sessions[0]]
+	leg := proxystatus.Leg{TransportID: "0", Alive: true, UploadBps: testMB, Hops: []proxystatus.Hop{{ThroughputBps: 4e6}}}
+	c.appProxyStatus = func() (proxystatus.Snapshot, error) {
+		return proxystatus.Snapshot{Tunnels: []proxystatus.Tunnel{{LocalPort: 1, Legs: []proxystatus.Leg{leg}}}}, nil
+	}
+	now := time.Now()
+	c.priorsAt = now
+	uploadStream(c, uploadHost, 8*testMB, 5000)
+	path := meter.path
+	c.pullCapacityPriors(now.Add(time.Second))
+	require.Equal(t, float64(testMB), c.uploadRates["0"].bps)
+	require.Zero(t, meter.prior())
+	require.Equal(t, path, meter.path)
+	require.Equal(t, now, c.priorsAt)
+	c.pullCapacityPriors(now.Add(2 * tunnelPriorRefresh))
+	require.Equal(t, 4e6, meter.prior())
+}

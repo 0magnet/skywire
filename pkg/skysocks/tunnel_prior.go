@@ -85,15 +85,24 @@ func (c *Client) pullCapacityPriors(now time.Time) {
 	if c.appProxyStatus == nil {
 		return
 	}
-	if !c.uploadEnded.Swap(false) && !c.priorsAt.IsZero() && now.Sub(c.priorsAt) < setTunnelPriorRefresh() {
+	uploaded := c.uploadEnded.Swap(false)
+	due := c.priorsAt.IsZero() || now.Sub(c.priorsAt) >= setTunnelPriorRefresh()
+	if !due && !uploaded {
 		return
 	}
-	c.priorsAt = now
+	if due {
+		c.priorsAt = now
+	}
 	snap, err := c.appProxyStatus()
 	if err != nil {
 		if c.appCl != nil {
 			c.appCl.Log().Debugf("Pulling tunnel capacity priors failed: %v", err)
 		}
+		return
+	}
+	if !due {
+		// Only the speeds of the upload are new, and the rest keeps its pace.
+		c.noteUploadRates(snap)
 		return
 	}
 	c.noteMetered(snap)
