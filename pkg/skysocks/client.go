@@ -989,7 +989,7 @@ func (c *Client) promoteBestStandby(reason string) *yamux.Session {
 	return c.notePromoted(best, reason)
 }
 
-// standbyRank is promoteBestStandby's ordering key: benched, stale, rtt —
+// standbyRank is promoteBestStandby's ordering key: no routes or benched, stale, rtt —
 // lower wins, in that order.
 type standbyRank [3]float64
 
@@ -1026,7 +1026,10 @@ func (c *Client) bestStandbyWhereLocked(now time.Time, allow func(*tunnelMeter) 
 		}
 		k := standbyRank{0, 1, 0}
 		if m != nil {
-			if m.onBench(now) {
+			switch {
+			case m.onBench(now):
+				k[0] = 2
+			case m.withoutRoutes:
 				k[0] = 1
 			}
 			if ms, ok := m.rtt(); ok {

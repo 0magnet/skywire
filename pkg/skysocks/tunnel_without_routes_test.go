@@ -47,6 +47,8 @@ func TestTunnelsWithoutRoutesReplaceIdle(t *testing.T) {
 	c.tunnelsWithoutRoutesReplace(time.Now())
 	require.True(t, c.standby[direct], "it takes no new stream")
 	require.Equal(t, 3, c.activeLiveCount(), "a standby took its place")
+	worst, _ := c.bestStandbyLocked(time.Now())
+	require.Same(t, direct, worst, "it can still step in when nothing else is held")
 	c.tunnelsWithoutRoutesReplace(time.Now())
 	require.True(t, direct.IsClosed())
 	require.Equal(t, 3, c.activeLiveCount())
@@ -76,4 +78,11 @@ func TestTunnelsWithoutRoutesStay(t *testing.T) {
 	c.tunnelsWithoutRoutesReplace(time.Now())
 	require.Equal(t, 1, c.activeLiveCount())
 	require.False(t, c.standby[c.sessions[0]])
+}
+
+func TestBestStandbyRanksTunnelsWithoutRoutesLast(t *testing.T) {
+	c := liveOpsClient(t, 2)
+	c.recvStamp[c.sessions[1]].withoutRoutes = true // the lowest round trip of the two
+	best, _ := c.bestStandbyLocked(time.Now())
+	require.Same(t, c.sessions[2], best)
 }

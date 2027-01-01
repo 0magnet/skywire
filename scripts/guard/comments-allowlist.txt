@@ -261,10 +261,6 @@ docs/embed.go 35
 docs/embed_test.go 11
 docs/examples/pk-aware-website/backend.go 13
 docs/examples/routing-policies/wasm/app-mux/main.go 15
-docs/examples/routing-policies/wasm/bundle/abi_tinygo.go 22
-docs/examples/routing-policies/wasm/bundle/main.go 42
-docs/examples/routing-policies/wasm/bundle/main_native.go 1
-docs/examples/routing-policies/wasm/bundle/main_test.go 1
 docs/examples/routing-policies/wasm/rotating-bw/main.go 34
 example/example-client-app/example-client-app.go 2
 example/example-server-app/example-server-app.go 2
@@ -838,7 +834,7 @@ pkg/skydns/skydns.go 4
 pkg/skydns/upstream.go 1
 pkg/skyenv/appname_test.go 6
 pkg/skyenv/carriers_js.go 14
-pkg/skyenv/carriers_native.go 6
+pkg/skyenv/carriers_native.go 2
 pkg/skyenv/ports_test.go 17
 pkg/skyenv/skyenv.go 247
 pkg/skyenv/skyenv_js.go 11
