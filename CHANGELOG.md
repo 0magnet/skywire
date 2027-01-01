@@ -50,12 +50,24 @@ that turn out to be fast.
 - The visor and the proxy client no longer park different tunnels when a mux shape is set.
 - A second proxy client with its own name gets the status that its tunnel choice depends on.
 - Clearing the routing policy at runtime is saved as `none`.
+- The chat page opens the last conversation again. It no longer shows a large "Join a group" button to a member of a
+  group, which looked as if the group was gone.
+- A file manager on Linux can delete a folder with files in it on a folder mounted with `pty fs mount`. It
+  stopped with "input/output error", because the mount did not say that the folder was not empty.
+- Long pages of the visor UI show an arrow after one screen of scrolling. It leads back to the top.
+- The Skynet page marks ports and named sites that everyone can reach with a color. It no longer says that a
+  whitelist protects the landing page on port 80, which every visor can open.
+- `skywire cli got` over skynet sends a Host header that you set, so it reaches named sites as it does over DMSG.
+- Windows: the tray icon comes back after an update, for each user who had it open. It stayed away until the
+  next login. The update to this version still runs the old program, so it works from the next one on.
 - UDP sockets that a visor opens through the host bridge work again after a reconnect when their port was still
   in use at that moment. They stayed dead until the next reconnect.
 - The Files page keeps long file names in their own column, and the checkbox no longer covers the heading on
   a phone.
 - The Transports page shows what a transport really moves per second instead of an estimate, finds transports by
   the host name of the other visor, and no longer fades all buttons at each refresh.
+- The Transports page of a phone shows whether it connects to public visors automatically. The switch always
+  looked off in the hypervisor. The port field, which a hypervisor cannot change on a phone, is no longer shown.
 - "Remove all" on the Transports page removes only the matches while a search is active.
 - Removing the transport that the hypervisor itself uses no longer shows "unexpected EOF" when it worked.
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
