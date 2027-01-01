@@ -361,6 +361,8 @@ type tunnelMeter struct {
 	priorBps float64
 	line     lineRate    // tunnel_line_rate.go
 	speed    tunnelSpeed // tunnel_speed_probe.go
+	path     tunnelPath  // tunnel_parallel_pick.go
+	loneAt   time.Time   // when a lone stream last started here
 	// snubC is closed while the tunnel is snubbed and replaced on un-snub, so chunks can select
 	// on it. Guarded by mu.
 	snubC chan struct{}
@@ -1497,6 +1499,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	lines := make([]float64, len(c.sessions))
 	steady := make([]bool, len(c.sessions))
 	probes := make([]float64, len(c.sessions))
+	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
 	best := 0.0
 	anyBusy := false
 	// Benched and standby tunnels are skipped unless no other live one exists. The exception is
@@ -1545,16 +1548,24 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			}
 			rtts[i], rttOK[i] = m.rtt()
 			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
+			paths[i], carrying[i] = m.pathCarrying(now, counts[i])
 		}
 	}
 	if dir == pickAny {
 		// The soonest expected finish wins. Without any ping, leastLoaded decides.
-		if idx := pickLoneIndex(counts, rtts, tunnelCredits(lines, steady, probes)); idx >= 0 {
-			return c.sessions[idx]
+		credits := tunnelCredits(lines, steady, probes)
+		idx := pickParallelIndex(counts, rtts, credits, paths, carrying)
+		if idx < 0 {
+			idx = pickLoneIndex(counts, rtts, credits)
 		}
-		idx := leastLoaded(counts)
+		if idx < 0 {
+			idx = leastLoaded(counts)
+		}
 		if idx < 0 {
 			return nil
+		}
+		if m := c.recvStamp[c.sessions[idx]]; m != nil {
+			m.loneStarted(now)
 		}
 		return c.sessions[idx]
 	}

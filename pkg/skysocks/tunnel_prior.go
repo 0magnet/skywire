@@ -97,6 +97,7 @@ func (c *Client) pullCapacityPriors(now time.Time) {
 		return
 	}
 	c.noteMetered(snap)
+	c.applyTunnelPaths(snap)
 	c.applyCapacityPriors(capacityPriorsFrom(snap))
 	// ...and the leg reserves an adoption can turn into a tunnel.
 	c.noteReserves(reservesFrom(snap))
