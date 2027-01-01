@@ -319,9 +319,12 @@ type routeMux struct {
 	// fills the confined leg's window (unidir.go).
 	fwdFan forwardFanout
 
-	// oneWay keeps upload and download on one leg each (one_way_legs.go). Atomic because
+	// legDirectionOn is set while leg_direction.go places the directions. Atomic because
 	// waitSendWindow reads it without rg.mu.
-	oneWay atomic.Bool
+	legDirectionOn atomic.Bool
+
+	// uploadLeg is the leg the upload was placed on, uuid.Nil for none. Guarded by rg.mu.
+	uploadLeg uuid.UUID
 
 	// onForwardFanout is called when that latch moves. It runs with or without locks held, so
 	// it must take none.

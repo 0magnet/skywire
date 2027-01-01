@@ -73,6 +73,10 @@ const (
 	// fan-out over sibling legs (unidir.fanout_engage).
 	MuxEventForwardFanout   = "forward_fanout"
 	MuxEventForwardConfined = "forward_confined"
+	// MuxEventUploadMoved and ...DownloadMoved are a direction placed on another leg by what the
+	// legs measured (leg_direction.go). Reason has the speeds.
+	MuxEventUploadMoved   = "upload_moved"
+	MuxEventDownloadMoved = "download_moved"
 	// MuxEventReorderWedge and ...Cleared bracket a receive frontier stuck past reorderTimeout.
 	// They are group events (LegIndex -1).
 	MuxEventReorderWedge        = "reorder_wedge"

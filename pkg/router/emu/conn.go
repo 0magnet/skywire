@@ -292,3 +292,6 @@ func (d *Direction) SetReorderPct(v float64) { d.l.setCfg(func(c *LinkConfig) { 
 
 // SetDelay changes the direction's one-way delay mid-flight.
 func (d *Direction) SetDelay(v time.Duration) { d.l.setCfg(func(c *LinkConfig) { c.Delay = v }) }
+
+// RateSet changes the rate of the direction while it carries, in bytes per second.
+func (d *Direction) RateSet(bps int64) { d.l.setCfg(func(c *LinkConfig) { c.RateBps = bps }) }

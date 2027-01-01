@@ -271,8 +271,8 @@ func (rg *RouteGroup) policyShape() string {
 	return rg.sessionShape
 }
 
-// setSessionShape records the routing policy's shape for this tunnel's session. New legs are
-// warm spares until keepOneWayLegs needs them.
+// setSessionShape records the routing policy's shape for this tunnel's session. Legs past
+// the first are then warm spares, and leg_direction.go may use one for a direction.
 func (rg *RouteGroup) setSessionShape(shape string) {
 	if _, err := parseShape(shape); err != nil {
 		rg.logger.WithError(err).Warnf("Ignoring the routing policy's session shape %q", shape)

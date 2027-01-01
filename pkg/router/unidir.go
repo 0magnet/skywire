@@ -312,7 +312,7 @@ func (m *routeMux) forwardFanoutStep(nowNano int64, qualifies bool, engage, rele
 // forwardFanoutActive reports whether fanned out and expires the latch here, since a group
 // that stops uploading stops calling waitSendWindow.
 func (m *routeMux) forwardFanoutActive() bool {
-	if m.oneWay.Load() || !m.fwdFan.on.Load() {
+	if m.legDirectionOn.Load() || !m.fwdFan.on.Load() {
 		return false
 	}
 	on, changed := m.forwardFanoutStep(time.Now().UnixNano(), false,
@@ -334,7 +334,7 @@ func (m *routeMux) noteFanoutChange(on bool, reason string) {
 // noteForwardLoad feeds the confined leg's window state to the latch. waitSendWindow calls
 // it without the group's mu, after refreshing in-flight estimates.
 func (m *routeMux) noteForwardLoad(legs []groupLeg) {
-	if m.oneWay.Load() || !m.forwardSender() || m.tpSelector == nil {
+	if m.legDirectionOn.Load() || !m.forwardSender() || m.tpSelector == nil {
 		return
 	}
 	idx := m.confinedForwardIdx()

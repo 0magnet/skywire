@@ -274,11 +274,6 @@ func (m *routeMux) selectConfinedForwardFor(legs []groupLeg, payload []byte,
 // forwardCandidates widens in three passes: wanted class and active, then any active, then
 // any live leg with a rule, so a parked group still sends.
 func (m *routeMux) forwardCandidates(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) []int {
-	if m.oneWay.Load() {
-		if cand := m.oneWayUploadCandidates(legs, wantDirect, dst, src); len(cand) > 0 {
-			return cand
-		}
-	}
 	live := func(idx int) bool {
 		tp := legs[idx].tp
 		return tp != nil && !tp.Closed()
@@ -335,9 +330,17 @@ func (m *routeMux) forwardLatencies(legs []groupLeg, cand []int) ([]float64, boo
 // parked incumbents drop at once as a rehome. Caller holds rg.mu.
 func (m *routeMux) confinedForwardLeg(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) int {
 	now := time.Now().UnixNano()
+	if m.uploadLeg != uuid.Nil {
+		if idx := m.uploadLegIdx(legs); idx >= 0 {
+			m.confinedFwdIdx = idx
+			m.confinedFwdCur.Store(int64(idx))
+			return idx
+		}
+		m.uploadLegForget() // the chain may come back as a spare
+	}
 	if m.confinedFwdIdx >= 0 && m.confinedFwdIdx < len(legs) &&
 		now-m.confinedFwdAtNano < int64(confinedForwardRefresh) {
-		if tp := legs[m.confinedFwdIdx].tp; tp != nil && !tp.Closed() && m.forwardLegUsable(m.confinedFwdIdx) {
+		if tp := legs[m.confinedFwdIdx].tp; tp != nil && !tp.Closed() && m.legReadyAt(m.confinedFwdIdx) {
 			return m.confinedFwdIdx
 		}
 	}

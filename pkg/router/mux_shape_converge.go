@@ -123,10 +123,11 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 	if source != shapeSourceKnob || target.Tunnels() < 1 {
 		return shapeVerdictAuto
 	}
-	for _, g := range live {
-		g.keepOneWayLegs(target.Legs[len(target.Legs)-1]) // Legs is sorted widest first
+	frozen := live[0].knobs().Bool(routersettings.MuxShapeHold)
+	if downloadPlace(live, now, frozen) {
+		return shapeVerdictMoved
 	}
-	if live[0].knobs().Bool(routersettings.MuxShapeHold) {
+	if frozen {
 		// I8, the app froze its tunnels, so only the moves stop.
 		live[0].logger.Debugf("Shape %s deferred; mux.shape_hold is set", target)
 		return shapeVerdictHeld
