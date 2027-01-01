@@ -27,17 +27,17 @@ type dialFirstHopHold struct {
 	from cipher.PubKey
 }
 
-// dialFirstHopHolds holds the claims keyed by exit PK and port. The zero value is ready.
+// dialFirstHopHolds holds the claims keyed by app, exit PK and port. The zero value is ready.
 type dialFirstHopHolds struct {
 	mu     sync.Mutex
 	held   map[string]map[uint64]dialFirstHopHold
 	nextID uint64
 }
 
-// dialDstKey names the destination a set of claims belongs to. It matches the
-// (rPK, rPort) pair siblingRouteGroupExclusions scans the route groups for.
-func dialDstKey(rPK cipher.PubKey, rPort routing.Port) string {
-	return fmt.Sprintf("%s:%d", rPK.Hex(), rPort)
+// dialDstKey names the app and destination a set of claims belongs to. It matches the
+// app, rPK and rPort siblingRouteGroupExclusions scans the route groups for.
+func dialDstKey(app string, rPK cipher.PubKey, rPort routing.Port) string {
+	return fmt.Sprintf("%s %s:%d", app, rPK.Hex(), rPort)
 }
 
 // exclusions reports the first hops in-flight dials to dst have claimed, in the
@@ -102,14 +102,14 @@ func (h *dialFirstHopHolds) claim(dst string, hold dialFirstHopHold) (func(), bo
 
 // inFlightFirstHopExclusions returns the first hops of dials now setting up to (rPK, rPort),
 // to feed into a diversify dial's DialOptions.
-func (r *router) inFlightFirstHopExclusions(rPK cipher.PubKey, rPort routing.Port) (ids []uuid.UUID, peers []cipher.PubKey, ips []string) {
-	return r.firstHopHolds.exclusions(dialDstKey(rPK, rPort))
+func (r *router) inFlightFirstHopExclusions(app string, rPK cipher.PubKey, rPort routing.Port) (ids []uuid.UUID, peers []cipher.PubKey, ips []string) {
+	return r.firstHopHolds.exclusions(dialDstKey(app, rPK, rPort))
 }
 
 // siblingHoldsFirstHop checks live route groups at claim time, since a sibling may register
 // and release its claim after this dial took its exclusion snapshot (#5133).
-func (r *router) siblingHoldsFirstHop(rPK cipher.PubKey, rPort routing.Port, hold dialFirstHopHold) bool {
-	ids, _, peers, ips, count := r.siblingRouteGroupExclusions(hold.from, rPK, rPort)
+func (r *router) siblingHoldsFirstHop(app string, rPK cipher.PubKey, rPort routing.Port, hold dialFirstHopHold) bool {
+	ids, _, peers, ips, count := r.siblingRouteGroupExclusions(app, hold.from, rPK, rPort)
 	if count == 0 {
 		return false
 	}
@@ -132,7 +132,7 @@ func (r *router) siblingHoldsFirstHop(rPK cipher.PubKey, rPort routing.Port, hol
 
 // claimFirstHop reserves the first hop of hops for a dial. An empty path claims nothing and
 // succeeds.
-func (r *router) claimFirstHop(rPK cipher.PubKey, rPort routing.Port, hops []routing.Hop) (func(), bool) {
+func (r *router) claimFirstHop(app string, rPK cipher.PubKey, rPort routing.Port, hops []routing.Hop) (func(), bool) {
 	if len(hops) == 0 {
 		return func() {}, true
 	}
@@ -143,10 +143,10 @@ func (r *router) claimFirstHop(rPK cipher.PubKey, rPort routing.Port, hops []rou
 		}
 	}
 	// Check live groups first, since the caller's snapshot may be stale.
-	if r.siblingHoldsFirstHop(rPK, rPort, hold) {
+	if r.siblingHoldsFirstHop(app, rPK, rPort, hold) {
 		return nil, false
 	}
-	return r.firstHopHolds.claim(dialDstKey(rPK, rPort), hold)
+	return r.firstHopHolds.claim(dialDstKey(app, rPK, rPort), hold)
 }
 
 // maxFirstHopClaimLosses bounds the re-picks one dial makes after losing a
@@ -170,11 +170,11 @@ func (r *router) excludeHeldFirstHops(lPK, rPK cipher.PubKey, rPort routing.Port
 			opts.ExcludeFirstHopIPs = appendMissing(opts.ExcludeFirstHopIPs, tp.RemoteIP())
 		}
 	}
-	ids, peers, ips := r.inFlightFirstHopExclusions(rPK, rPort)
+	ids, peers, ips := r.inFlightFirstHopExclusions(opts.AppName, rPK, rPort)
 	opts.ExcludeTransportIDs = appendMissing(opts.ExcludeTransportIDs, ids...)
 	opts.ExcludeFirstHopPeers = appendMissing(opts.ExcludeFirstHopPeers, peers...)
 	opts.ExcludeFirstHopIPs = appendMissing(opts.ExcludeFirstHopIPs, ips...)
-	if ids, pks, peers, ips, count := r.siblingRouteGroupExclusions(lPK, rPK, rPort); count > 0 {
+	if ids, pks, peers, ips, count := r.siblingRouteGroupExclusions(opts.AppName, lPK, rPK, rPort); count > 0 {
 		opts.ExcludeTransportIDs = appendMissing(opts.ExcludeTransportIDs, ids...)
 		opts.ExcludeIntermediatePKs = appendMissing(opts.ExcludeIntermediatePKs, pks...)
 		opts.ExcludeFirstHopPeers = appendMissing(opts.ExcludeFirstHopPeers, peers...)

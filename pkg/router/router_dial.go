@@ -113,7 +113,7 @@ func (r *router) DialRoutes(
 	if opts.DiversifyTransports {
 		// Unfinished dials have no route group yet, so also exclude their claimed first hops
 		// (#5125).
-		if exIDs, exPeers, exIPs := r.inFlightFirstHopExclusions(rPK, rPort); len(exIDs) > 0 {
+		if exIDs, exPeers, exIPs := r.inFlightFirstHopExclusions(opts.AppName, rPK, rPort); len(exIDs) > 0 {
 			opts.ExcludeTransportIDs = append(opts.ExcludeTransportIDs, exIDs...)
 			opts.ExcludeFirstHopPeers = append(opts.ExcludeFirstHopPeers, exPeers...)
 			opts.ExcludeFirstHopIPs = append(opts.ExcludeFirstHopIPs, exIPs...)
@@ -122,7 +122,7 @@ func (r *router) DialRoutes(
 			log.WithField("inflight_dials", len(exIDs)).
 				Debug("Diversifying around the first hops in-flight sibling dials have claimed.")
 		}
-		if exIDs, exPKs, exPeers, exIPs, count := r.siblingRouteGroupExclusions(lPK, rPK, rPort); count > 0 {
+		if exIDs, exPKs, exPeers, exIPs, count := r.siblingRouteGroupExclusions(opts.AppName, lPK, rPK, rPort); count > 0 {
 			opts.ExcludeTransportIDs = append(opts.ExcludeTransportIDs, exIDs...)
 			opts.ExcludeIntermediatePKs = append(opts.ExcludeIntermediatePKs, exPKs...)
 			opts.ExcludeFirstHopPeers = append(opts.ExcludeFirstHopPeers, exPeers...)
@@ -292,7 +292,7 @@ func (r *router) DialRoutes(
 				if opts != nil && opts.DiversifyTransports {
 					free := make([]routing.BidirectionalRoute, 0, len(candidates))
 					for _, c := range candidates {
-						release, claimed := r.claimFirstHop(rPK, rPort, c.Forward)
+						release, claimed := r.claimFirstHop(opts.AppName, rPK, rPort, c.Forward)
 						if !claimed {
 							continue
 						}
@@ -429,7 +429,7 @@ func (r *router) DialRoutes(
 		// Claim the first hop before setup, since a concurrent sibling saw the same snapshot and
 		// only one may win (#5125).
 		if opts != nil && opts.DiversifyTransports && len(forwardPath) > 0 {
-			release, claimed := r.claimFirstHop(rPK, rPort, forwardPath)
+			release, claimed := r.claimFirstHop(opts.AppName, rPK, rPort, forwardPath)
 			if !claimed {
 				claimLosses++
 				opts.note("first hop %s is claimed by an in-flight sibling dial; re-picking", forwardPath[0].TpID.String()[:8])

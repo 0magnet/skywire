@@ -34,7 +34,7 @@ func TestClaimFirstHop_ParallelDialsCannotShareAFirstHop(t *testing.T) {
 	for range dials {
 		wg.Go(func() {
 			<-start
-			if _, ok := r.claimFirstHop(exit, rPort, path); ok {
+			if _, ok := r.claimFirstHop("", exit, rPort, path); ok {
 				mu.Lock()
 				won++
 				mu.Unlock()
@@ -58,10 +58,10 @@ func TestInFlightFirstHopExclusions_FeedTheAdmissionTest(t *testing.T) {
 	r := &router{}
 	inFlight := directCand(src, exit, claimed, 40)
 
-	release, ok := r.claimFirstHop(exit, rPort, inFlight)
+	release, ok := r.claimFirstHop("", exit, rPort, inFlight)
 	require.True(t, ok)
 
-	ids, peers, ips := r.inFlightFirstHopExclusions(exit, rPort)
+	ids, peers, ips := r.inFlightFirstHopExclusions("", exit, rPort)
 	require.Equal(t, []uuid.UUID{claimed}, ids)
 	require.Equal(t, 1, len(peers), "the hop's PEER is claimed too, not just its transport")
 	require.Empty(t, ips, "no transport manager in this router, so no remote IP to claim")
@@ -83,7 +83,7 @@ func TestInFlightFirstHopExclusions_FeedTheAdmissionTest(t *testing.T) {
 		"a twin transport to the claimed peer is the claimed link again")
 
 	release()
-	ids, peers, _ = r.inFlightFirstHopExclusions(exit, rPort)
+	ids, peers, _ = r.inFlightFirstHopExclusions("", exit, rPort)
 	require.Empty(t, ids, "the claim is dropped when the dial returns")
 	require.Empty(t, peers)
 	require.Len(t, r.freeFirstHops([][]routing.Hop{inFlight}, &DialOptions{DiversifyTransports: true}), 1)
@@ -96,19 +96,19 @@ func TestClaimFirstHop_ScopedToTheDestination(t *testing.T) {
 	shared := uuid.New()
 	r := &router{}
 
-	_, ok := r.claimFirstHop(exitA, 3, directCand(src, exitA, shared, 40))
+	_, ok := r.claimFirstHop("", exitA, 3, directCand(src, exitA, shared, 40))
 	require.True(t, ok)
-	_, ok = r.claimFirstHop(exitB, 3, directCand(src, exitB, shared, 40))
+	_, ok = r.claimFirstHop("", exitB, 3, directCand(src, exitB, shared, 40))
 	require.True(t, ok, "a different exit is a different pool")
 
-	ids, _, _ := r.inFlightFirstHopExclusions(exitA, 3)
+	ids, _, _ := r.inFlightFirstHopExclusions("", exitA, 3)
 	require.Len(t, ids, 1)
 }
 
 // An empty path claims nothing, so callers need not special-case it.
 func TestClaimFirstHop_EmptyPath(t *testing.T) {
 	r := &router{}
-	release, ok := r.claimFirstHop(mustPK(t), 3, nil)
+	release, ok := r.claimFirstHop("", mustPK(t), 3, nil)
 	require.True(t, ok)
 	release()
 }
@@ -126,24 +126,24 @@ func TestClaimFirstHop_RefusesAHopALiveSiblingAlreadyHolds(t *testing.T) {
 	// Dial A: claims tp1, finishes, registers its group, releases the claim.
 	tp1 := uuid.New()
 	pathA := []routing.Hop{{TpID: tp1, From: lPK, To: midPK}}
-	releaseA, ok := r.claimFirstHop(exit, rPort, pathA)
+	releaseA, ok := r.claimFirstHop("", exit, rPort, pathA)
 	require.True(t, ok, "the first dial to the exit takes tp1 unopposed")
 	seedSiblingRG(t, r, lPK, exit, midPK, rPort, routing.Port(1001), tp1)
 	releaseA()
 
 	// Dial B started before A did, so its own exclusion snapshot never saw A.
 	// It re-picks after a failed setup and lands on tp1. Nothing is in flight.
-	require.Empty(t, mustIDs(r.inFlightFirstHopExclusions(exit, rPort)),
+	require.Empty(t, mustIDs(r.inFlightFirstHopExclusions("", exit, rPort)),
 		"A released its claim, so the hold map is empty — the stale-snapshot window")
 
 	pathB := []routing.Hop{{TpID: tp1, From: lPK, To: midPK}}
-	_, ok = r.claimFirstHop(exit, rPort, pathB)
+	_, ok = r.claimFirstHop("", exit, rPort, pathB)
 	require.False(t, ok,
 		"tp1 is carrying a live sibling tunnel to the same exit: the second pool tunnel must re-pick")
 
 	// A different transport to the same exit is still free.
 	pathC := []routing.Hop{{TpID: uuid.New(), From: lPK, To: mustPK(t)}}
-	_, ok = r.claimFirstHop(exit, rPort, pathC)
+	_, ok = r.claimFirstHop("", exit, rPort, pathC)
 	require.True(t, ok, "diversifying onto a free transport must still succeed")
 }
 
@@ -159,7 +159,7 @@ func TestExcludeHeldFirstHops_RefreshesFromEveryHold(t *testing.T) {
 	seedSiblingRG(t, r, lPK, exit, liveMid, rPort, routing.Port(1001), liveTp)
 
 	flightTp, flightPeer := uuid.New(), mustPK(t)
-	_, ok := r.claimFirstHop(exit, rPort, []routing.Hop{{TpID: flightTp, From: lPK, To: flightPeer}})
+	_, ok := r.claimFirstHop("", exit, rPort, []routing.Hop{{TpID: flightTp, From: lPK, To: flightPeer}})
 	require.True(t, ok)
 
 	lostTp, lostPeer := uuid.New(), mustPK(t)

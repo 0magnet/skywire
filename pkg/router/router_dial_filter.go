@@ -334,16 +334,16 @@ func intermediatesOfRouteGroup(nrg *NoiseRouteGroup, src, dst cipher.PubKey) []c
 	return out
 }
 
-// siblingRouteGroupExclusions returns first hops and intermediates of groups to rPK:rPort
-// (receive-side descriptor). It reads transports without r.mx held.
-func (r *router) siblingRouteGroupExclusions(lPK, rPK cipher.PubKey, rPort routing.Port) (ids []uuid.UUID, pks []cipher.PubKey, peers []cipher.PubKey, ips []string, count int) {
+// siblingRouteGroupExclusions returns first hops and intermediates of app's groups to rPK:rPort.
+// Another app may use the same first hops, or the app that dials last gets the worst ones.
+func (r *router) siblingRouteGroupExclusions(app string, lPK, rPK cipher.PubKey, rPort routing.Port) (ids []uuid.UUID, pks []cipher.PubKey, peers []cipher.PubKey, ips []string, count int) {
 	r.mx.Lock()
 	var siblings []*NoiseRouteGroup
 	for desc, nrg := range r.rgsNs {
 		if nrg == nil {
 			continue
 		}
-		if desc.SrcPK() == rPK && desc.SrcPort() == rPort {
+		if desc.SrcPK() == rPK && desc.SrcPort() == rPort && nrg.rg != nil && nrg.rg.AppName() == app {
 			siblings = append(siblings, nrg)
 		}
 	}
