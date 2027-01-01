@@ -95,3 +95,17 @@ func TestUploadTargetsBounded(t *testing.T) {
 	require.Len(t, c.uploadTargets, uploadTargetMax)
 	require.True(t, c.uploadTarget(fmt.Sprint(2*uploadTargetMax-1)))
 }
+
+// TestPickUploadTargetServesDownloads checks a site that gets uploads and serves downloads
+// keeps the tunnel for a download, whichever came last, until an hour passed without one.
+func TestPickUploadTargetServesDownloads(t *testing.T) {
+	c, snapshot := uploadSession(t)
+	snapshot(time.Second, 1.5, 1, 3, 3)
+	uploadStream(c, uploadHost, 1000, 8*testMB)
+	uploadStream(c, uploadHost, 8*testMB, 5000)
+	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost))
+	u := c.uploadTargets[uploadHost]
+	u.served = u.served.Add(-uploadTargetKeep - time.Second)
+	c.uploadTargets[uploadHost] = u
+	require.Same(t, c.sessions[1], c.pickSessionTo(uploadHost))
+}

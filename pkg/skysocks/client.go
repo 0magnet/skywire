@@ -57,9 +57,9 @@ type Client struct {
 	// pathRates is the line rate by first transport, see pathRateSwitch. Guarded by sessionsMu.
 	pathRates map[string]lineRate
 	// uploadRates is the upload speed by transport, guarded by sessionsMu. uploadTargets are
-	// the targets of recent uploads, guarded by streamsMu (tunnel_upload_pick.go).
+	// the targets of recent large streams, guarded by streamsMu (tunnel_upload_pick.go).
 	uploadRates   map[string]legUpload
-	uploadTargets map[string]time.Time
+	uploadTargets map[string]uploadTarget
 	// uploadEnded asks for a new snapshot, which has the speeds that the upload showed.
 	uploadEnded atomic.Bool
 	listener    net.Listener
@@ -608,7 +608,7 @@ type pickKind int
 const (
 	pickLone    pickKind = iota // the entry stream, a rescue tail, an upload probe/replay
 	pickSibling                 // one of several parallel chunk streams
-	pickUpload                  // a stream to a target that got uploads before
+	pickUpload                  // a stream to a target that only got uploads
 )
 
 // newYamuxSession wraps a dialed conn in a metered yamux client session with skysocks's
