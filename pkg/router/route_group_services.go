@@ -4,6 +4,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -407,9 +408,16 @@ func (rg *RouteGroup) legDataProgressServiceFn(_ time.Duration) {
 	}
 	rg.legLivenessMu.Unlock()
 
+	// The peer sends nothing on upload legs while a download leg is active, so silence there
+	// is no stall.
+	directional, uploadDirect, _, _ := rg.mux.dirConfig()
+	uploadOnly := directional && rg.initiator && slices.ContainsFunc(legs, func(l legRecv) bool {
+		return !l.standby && !l.closed && l.direct != uploadDirect
+	})
 	deltas := make([]legRecvDelta, 0, len(legs))
 	for _, l := range legs {
-		deltas = append(deltas, legRecvDelta{id: l.id, delta: perDelta[l.id], standby: l.standby || !baseline[l.id]})
+		unjudged := l.standby || !baseline[l.id] || (uploadOnly && l.direct == uploadDirect)
+		deltas = append(deltas, legRecvDelta{id: l.id, delta: perDelta[l.id], standby: unjudged})
 	}
 
 	// Under CapUniDir, log fan-out only while data moves, throttled, warning on lasting faults.
