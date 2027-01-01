@@ -35,16 +35,28 @@ func TestDirectDialPolicyCheckVisorWide(t *testing.T) {
 	}
 }
 
-// The adaptive preset carries a tunnel over one leg, so an app may use a direct transport.
-func TestDirectDialPolicyCheckAdaptiveAllowsDirect(t *testing.T) {
+// The adaptive preset gives each direction a leg, so an app gets a routed group although a
+// direct transport exists. A same-LAN peer and the visor's own dials stay direct.
+func TestDirectDialPolicyCheckAdaptive(t *testing.T) {
 	pe, err := loadPolicyEngine("preset:adaptive", nil, t.Logf)
 	if err != nil {
 		t.Fatalf("load preset:adaptive: %v", err)
 	}
-	check := directDialPolicyCheck(policy.NewHook(pe.engine), func(cipher.PubKey) bool { return false })
 	peer, _ := cipher.GenerateKeyPair()
-	if err := check(peer, "stcpr", "skysocks-client", false); err != nil {
-		t.Errorf("app direct dial refused: %v", err)
+	for _, tc := range []struct {
+		name, app string
+		sameLAN   bool
+		want      error
+	}{
+		{"app", "skysocks-client", false, router.ErrPolicyAvoidDirect},
+		{"app on the LAN", "skysocks-client", true, nil},
+		{"chat", "skychat", false, nil},
+		{"visor", "", false, nil},
+	} {
+		check := directDialPolicyCheck(policy.NewHook(pe.engine), func(cipher.PubKey) bool { return tc.sameLAN })
+		if err := check(peer, "stcpr", tc.app, false); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
 	}
 }
 

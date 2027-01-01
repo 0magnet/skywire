@@ -222,10 +222,6 @@ func decideAdaptive(ctx Context, cands []Candidate) Spec {
 		// Latency-sensitive chat: single lean route, lowest mux.
 		return Spec{Mux: 1}
 	}
-	if ctx.DirectDial {
-		// A direct transport exists, and one leg over it beats a route group.
-		return Spec{}
-	}
 	spec := Spec{
 		// Symmetric Mux makes every leg full-duplex.
 		Mux:                     AdaptRevActive() + AdaptStandbyMax(),

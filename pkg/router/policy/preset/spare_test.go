@@ -58,10 +58,10 @@ func TestAdaptiveSwapsLoneSlowLeg(t *testing.T) {
 	}
 }
 
-// TestAdaptiveKeepsDirectDial checks an existing direct transport is used as it is.
-func TestAdaptiveKeepsDirectDial(t *testing.T) {
-	if got := Decide("adaptive", Context{App: "skynet-client", DirectDial: true}, nil); !reflect.DeepEqual(got, Spec{}) {
-		t.Fatalf("got %+v, want the visor default", got)
+// TestAdaptiveRoutesDirectDial checks a direct transport does not replace the routed group.
+func TestAdaptiveRoutesDirectDial(t *testing.T) {
+	if got := Decide("adaptive", Context{App: "skynet-client", DirectDial: true}, nil); got.Mux < 2 {
+		t.Fatalf("got %+v, want more than one leg", got)
 	}
 }
 
