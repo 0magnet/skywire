@@ -159,3 +159,20 @@ func TestPickLoneIndexCountsTheRoundTrips(t *testing.T) {
 	require.Equal(t, 1, pickLoneIndex([]int{0, 0}, rtts, []float64{2 * testMB, 5 * testMB}))
 	require.Equal(t, 1, pickLoneIndex([]int{1, 0}, rtts, []float64{4 * testMB, 5 * testMB}), "the next one goes beside it")
 }
+
+// TestPickLoneUpload checks a faster upload decides only between tunnels that are equal for a
+// download.
+func TestPickLoneUpload(t *testing.T) {
+	rates, uploads := []float64{4 * testMB, 4 * testMB}, []float64{testMB, 3 * testMB}
+	pick := func(counts []int, rtts, rates, uploads []float64) int {
+		return pickLoneUpload(0, counts, rtts, rates, uploads)
+	}
+	require.Equal(t, 1, pick([]int{0, 0}, []float64{145, 150}, rates, uploads))
+	require.Equal(t, 0, pick([]int{0, 0}, []float64{145, 160}, rates, uploads), "the first byte is 45 ms later")
+	require.Equal(t, 0, pick([]int{0, 1}, []float64{145, 150}, rates, uploads), "busy")
+	require.Equal(t, 0, pick([]int{0, -1}, []float64{145, 150}, rates, uploads), "sits out")
+	require.Equal(t, 0, pick([]int{0, 0}, []float64{145, 150}, []float64{4 * testMB, 2 * testMB}, uploads))
+	require.Equal(t, 0, pick([]int{0, 0}, []float64{145, 150}, rates, []float64{testMB, testMB}))
+	require.Equal(t, 0, pick([]int{0, 0}, []float64{145, 150}, rates, []float64{0, testMB}), "nothing to compare with")
+	require.Equal(t, -1, pickLoneUpload(-1, nil, nil, nil, nil))
+}

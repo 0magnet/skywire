@@ -1499,6 +1499,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	lines := make([]float64, len(c.sessions))
 	steady := make([]bool, len(c.sessions))
 	probes := make([]float64, len(c.sessions))
+	uploads := make([]float64, len(c.sessions))
 	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
 	best := 0.0
 	anyBusy := false
@@ -1549,6 +1550,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			rtts[i], rttOK[i] = m.rtt()
 			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
 			paths[i], carrying[i] = m.pathCarrying(now, counts[i])
+			uploads[i], _ = m.capacityTx(now)
 		}
 	}
 	if dir == pickAny {
@@ -1556,7 +1558,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 		credits := tunnelCredits(lines, steady, probes)
 		idx := pickParallelIndex(counts, rtts, credits, paths, carrying)
 		if idx < 0 {
-			idx = pickLoneIndex(counts, rtts, credits)
+			idx = pickLoneUpload(pickLoneIndex(counts, rtts, credits), counts, rtts, credits, uploads)
 		}
 		if idx < 0 {
 			idx = leastLoaded(counts)

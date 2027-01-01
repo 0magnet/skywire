@@ -29,6 +29,12 @@ const (
 	lonePickBytes = 512 << 10
 	// lonePickRoundTrips is what an HTTPS download waits for: the target, TLS and the request.
 	lonePickRoundTrips = 3
+	// loneUploadLaterMs is how much later the first byte may be for a faster upload.
+	loneUploadLaterMs = 30
+	// loneUploadGain is a clear difference between two measured speeds.
+	loneUploadGain = 1.25
+	// loneUploadMinBps is the least speed that is an upload and not the requests of a download.
+	loneUploadMinBps = 256 * 1024
 )
 
 // lineRate is one tunnel's estimate. tunnelMeter.mu guards it.
@@ -183,4 +189,23 @@ func chooseSlowSwap(active, standby []tunnelCandidate, tryUntried bool) (slow, r
 		return slow, known
 	}
 	return nil, nil
+}
+
+// pickLoneUpload replaces the tunnel idx by one that is as good for a download and showed a
+// clearly faster upload, because a stream that turns out to be an upload cannot move.
+func pickLoneUpload(idx int, counts []int, rtts, rates, uploads []float64) int {
+	if idx < 0 || uploads[idx] < loneUploadMinBps {
+		return idx
+	}
+	best := idx
+	for i, n := range counts {
+		if n < 0 || n > counts[idx] || rtts[i] <= 0 || lonePickRoundTrips*(rtts[i]-rtts[idx]) > loneUploadLaterMs ||
+			rates[i]*loneUploadGain < rates[idx] || uploads[i] < loneUploadGain*uploads[idx] {
+			continue
+		}
+		if uploads[i] > uploads[best] {
+			best = i
+		}
+	}
+	return best
 }
