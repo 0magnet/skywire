@@ -236,6 +236,9 @@ type retxBuffer struct {
 	// Nil is unknown.
 	heldByTp  map[uuid.UUID]int64
 	ackedByTp map[uuid.UUID]uint64
+	// evictedQueued has the leg of each frame that a full buffer forgot while it waited in a send
+	// queue. Nobody acked it, so it must still be sent.
+	evictedQueued map[uint32]uuid.UUID
 	// owedByTp is what each transport has not proven to deliver. A transport keeps the order of
 	// its frames, so the ack of one proves the ones before it.
 	owedByTp map[uuid.UUID]*retxOwed
@@ -258,6 +261,8 @@ func newRetxBuffer(capacity int) *retxBuffer {
 		heldByTp:  make(map[uuid.UUID]int64),
 		ackedByTp: make(map[uuid.UUID]uint64),
 		owedByTp:  make(map[uuid.UUID]*retxOwed),
+
+		evictedQueued: make(map[uint32]uuid.UUID),
 	}
 }
 
@@ -278,6 +283,9 @@ func (rb *retxBuffer) Store(seq uint32, data []byte, tpID uuid.UUID) bool {
 		if !first {
 			if e := rb.entries[lowest]; e != nil {
 				rb.subHeld(e.tpID, len(e.data))
+				if e.queued {
+					rb.evictedQueued[lowest] = e.tpID
+				}
 			}
 			delete(rb.entries, lowest)
 		}
@@ -418,6 +426,9 @@ func (rb *retxBuffer) Queued(seq uint32) {
 func (rb *retxBuffer) QueuedOn(seq uint32, tpID uuid.UUID) bool {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
+	if leg, evicted := rb.evictedQueued[seq]; evicted {
+		return leg == tpID
+	}
 	e, ok := rb.entries[seq]
 	return ok && e.queued && e.tpID == tpID
 }
@@ -426,6 +437,7 @@ func (rb *retxBuffer) QueuedOn(seq uint32, tpID uuid.UUID) bool {
 func (rb *retxBuffer) Written(seq uint32, tpID uuid.UUID) {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
+	delete(rb.evictedQueued, seq)
 	if e, ok := rb.entries[seq]; ok && e.tpID == tpID {
 		e.writeAt = time.Now()
 		e.queued, e.lastTxAt = false, e.writeAt

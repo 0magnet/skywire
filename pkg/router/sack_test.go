@@ -405,3 +405,18 @@ func TestRetxWaitFromWrite(t *testing.T) {
 	overdue, _ = rb.RetxOverdue(3, time.Now().Add(2500*time.Millisecond), time.Second)
 	assert.True(t, overdue)
 }
+
+func TestRetxBufferEvictedFrameStillLeavesItsQueue(t *testing.T) {
+	leg, other := uuid.New(), uuid.New()
+	rb := newRetxBuffer(2)
+	rb.Store(1, []byte("a"), leg)
+	rb.Queued(1)
+	rb.Store(2, []byte("b"), leg)
+	rb.Store(3, []byte("c"), leg)
+	_, _, held := rb.SentInfo(1)
+	assert.False(t, held, "the full buffer forgets the oldest frame")
+	assert.True(t, rb.QueuedOn(1, leg), "nobody acked it, so the leg must send it")
+	assert.False(t, rb.QueuedOn(1, other))
+	rb.Written(1, leg)
+	assert.False(t, rb.QueuedOn(1, leg))
+}
