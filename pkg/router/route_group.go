@@ -183,6 +183,8 @@ type RouteGroup struct {
 	// legReserve marks a group built by a leg split. It may be taken as a leg but never
 	// promoted to a tunnel. Set before registration and never changed.
 	legReserve bool
+	// legDirectRefused is set by a dial with a hop floor, which must not get a direct leg.
+	legDirectRefused bool
 
 	handshakeProcessed chan struct{}
 	// earlyData is the data held until the handshake. Intake worker only.

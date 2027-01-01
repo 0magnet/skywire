@@ -240,6 +240,7 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	ns.mux.SetForwardRehomeFn(ns.noteForwardRehome)
 	if shape := rg.policyShape(); shape != "" {
 		ns.setSessionShape(shape)
+		ns.legDirectRefuse(rg.legDirectRefusedRead())
 	}
 	ns.handshakeProcessedOnce.Do(func() { close(ns.handshakeProcessed) })
 	ns.noteMuxEvent(MuxEvent{Event: MuxEventGroupCreated, By: MuxByLocal, LegIndex: -1,

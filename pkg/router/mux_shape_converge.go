@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -142,6 +143,9 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 	}
 
 	c := &shapeConverge{key: shapeSessionKey(live), active: live, pool: pool, now: now, grow: grow, target: target}
+	if c.composeDirect() {
+		return shapeVerdictMoved
+	}
 	if c.current().Equal(target) {
 		return shapeVerdictHeld
 	}
@@ -252,6 +256,9 @@ func (c *shapeConverge) compose(g *RouteGroup, from Shape, why string) bool {
 	}
 	sibling := c.heldFirstHops(g) // I2 + I3
 	cands := poolCandidates(g, c.pool, sibling)
+	if direct, multihop := g.legClasses(); len(direct) > 0 && len(multihop) == 0 && g.legDirectWanted() {
+		cands = slices.DeleteFunc(cands, func(x poolCandidate) bool { return len(x.plan.fwd) == 1 })
+	}
 	if len(cands) == 0 {
 		c.blocked(from, "no pooled chain is takeable; every standby shares a first hop with an active tunnel (I2/I3) or has the wrong length (leg.hops_match)")
 		return false
@@ -315,7 +322,7 @@ func (c *shapeConverge) decompose(g *RouteGroup, from Shape, why string) bool {
 		c.blocked(from, fmt.Sprintf("tunnel :%d is carrying and the split's ack wait would park one of its legs (I7)", g.desc.SrcPort()))
 		return false
 	}
-	leg, held, ok := splitCandidate(g, c.now)
+	leg, held, ok := splitCandidate(g, c.now, c.target.Legs[0] > 1 && g.legDirectWanted())
 	if !ok {
 		if held > 0 {
 			c.blocked(from, fmt.Sprintf("all %d splittable legs of tunnel :%d are inside their retry backoff", held, g.desc.SrcPort()))

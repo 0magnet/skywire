@@ -118,7 +118,15 @@ places each direction on the faster leg (`pkg/router/leg_direction.go`). Both on
 one leg is two-way flow. An upload moves alone, because the exit takes it on a
 spare leg too. A download moves when its leg goes back to the pool, because the
 exit always sends on its first leg. The mux events are `upload_moved` and
-`download_moved`. The status reports both as an explicit shape, with the source
+`download_moved`.
+
+With a direct transport to the exit each tunnel holds one multihop leg first and
+one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
+direct transport, because only uploads ride it. An upload starts on the direct
+leg and leaves it when it measures slow. All tunnels of a session use one record
+of the speeds. A dial with a hop floor above 1 gets no direct leg.
+
+The status reports a policy shape as an explicit one, with the source
 `mux.shape`, because clients read that word.
 
 ## 4. Observability

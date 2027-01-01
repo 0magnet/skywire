@@ -655,6 +655,7 @@ func (r *router) finishDial(
 	// only controller of its legs.
 	if opts != nil && opts.SessionShape != "" && nrg.rg.TunnelRole() != "" {
 		nrg.rg.setSessionShape(opts.SessionShape)
+		nrg.rg.legDirectRefuse(opts.AnyMinHopsConstraint())
 		muxTarget = 1
 		policyTarget = 1
 	}

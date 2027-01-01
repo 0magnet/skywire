@@ -134,12 +134,15 @@ func (rg *RouteGroup) firstLegTpID() uuid.UUID {
 }
 
 // splitCandidate picks a leg outside its backoff, direct first, then fewest failures, then
-// highest index.
-func splitCandidate(g *RouteGroup, now time.Time) (shapeLeg, int, bool) {
+// highest index. classes keeps the only direct and the only multihop leg.
+func splitCandidate(g *RouteGroup, now time.Time, classes bool) (shapeLeg, int, bool) {
 	legs := g.shapeLegs()
 	var best shapeLeg
 	found, held := false, 0
 	for _, l := range legs {
+		if classes && g.legSoleOfClass(l.tp) {
+			continue
+		}
 		if shapeRetries.backedOff(l.tp, now) {
 			held++
 			continue

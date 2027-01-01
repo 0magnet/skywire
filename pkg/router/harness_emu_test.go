@@ -88,9 +88,10 @@ type emuEnd struct {
 // emuHost is one visor's packet dispatch by rule, needed because a re-homed chain is no
 // longer found by its conn. It is also the exit's legRehomeHost.
 type emuHost struct {
-	mu     sync.Mutex
-	rt     routing.Table
-	groups map[routing.RouteDescriptor]*RouteGroup
+	mu      sync.Mutex
+	rt      routing.Table
+	groups  map[routing.RouteDescriptor]*RouteGroup
+	directs []*emuDirect
 }
 
 func newEmuHost(rt routing.Table) *emuHost {

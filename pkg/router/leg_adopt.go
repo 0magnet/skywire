@@ -141,6 +141,7 @@ func (r *router) adoptLegReserve(ctx context.Context, log *logging.Logger, rPK c
 	// An adoption skips the routing policy, so the tunnel keeps the shape of its reserve.
 	if shape := reserve.policyShape(); shape != "" {
 		nrg.rg.setSessionShape(shape)
+		nrg.rg.legDirectRefuse(reserve.legDirectRefusedRead())
 	}
 	opts.note("adopted leg reserve :%d (first hop %s) as a tunnel; no route setup", opts.AdoptReservePort, leg.tp.Remote())
 	log.WithField("first_hop", leg.tp.Remote().String()).

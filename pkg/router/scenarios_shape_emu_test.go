@@ -303,7 +303,7 @@ func TestEmuShapeBacksOffALegTheExitNeverAcks(t *testing.T) {
 
 	// Black-hole the leg the converger WOULD pick, toward the exit: the split
 	// request leaves and is never seen. That is the fleet symptom exactly.
-	pick, _, ok := splitCandidate(wide, time.Now())
+	pick, _, ok := splitCandidate(wide, time.Now(), false)
 	require.True(t, ok, "the over-wide tunnel must have a splittable leg")
 	t.Cleanup(func() { shapeRetries.ok(pick.tp) })
 	rigForTp(t, rigs, pick.tp).Leg(0).CutUp()

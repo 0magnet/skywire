@@ -25,6 +25,8 @@ that turn out to be fast.
   at its next `skywire autoconfig`. To keep the old behavior, run `skywire autoconfig --policy none`.
 - Under the adaptive policy the proxy keeps four active tunnels with one sending route and one spare
   each, and it sets up one spare instead of up to 512.
+- Under the adaptive policy an upload through the proxy uses the direct transport to the exit when there
+  is one, and a download uses a route over another visor. Each moves when another route measures faster.
 - The built-in routing policies run as Go code. WebAssembly is only used for policy files of your own.
 - "Load wallet" of the Skycoin wallet is now called "Restore from seed".
 
