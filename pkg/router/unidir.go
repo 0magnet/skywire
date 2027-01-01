@@ -161,9 +161,8 @@ type dirLegReceived struct {
 // downloadMisplacedBytes counts download bytes on legs the exit should have passed over,
 // while a better one existed. Call it on the initiator.
 func (m *routeMux) downloadMisplacedBytes(legs []dirLegReceived) uint64 {
-	// The exit wants the class this end does not: multihop, or direct when flipped.
-	_, uploadDirect, _, _ := m.dirConfig()
-	wantDirect := !uploadDirect
+	// The class that this end asked for, or the one it does not send on.
+	wantDirect := m.downloadWantsDirect()
 	var classLeg, activeLeg bool
 	for _, l := range legs {
 		classLeg = classLeg || (!l.closed && l.direct == wantDirect)
@@ -519,4 +518,28 @@ func (m *routeMux) selectByDirection(legs []groupLeg, wantDirect bool, dst, src 
 		return tp, rule, idx, true
 	}
 	return nil, nil, -1, false
+}
+
+// setDownloadClass notes the leg class the exit was asked for. heard is false for an exit
+// that did not follow.
+func (m *routeMux) setDownloadClass(direct, heard bool) {
+	m.legMu.Lock()
+	m.downloadAsked, m.downloadDirect = heard, direct
+	m.legMu.Unlock()
+}
+
+// downloadWantsDirect reports on the client whether the exit should send on the direct leg.
+func (m *routeMux) downloadWantsDirect() bool {
+	m.legMu.RLock()
+	defer m.legMu.RUnlock()
+	if m.downloadAsked && m.flipPin == routing.DirectionAuto {
+		return m.downloadDirect
+	}
+	return m.initiator == m.flipped
+}
+
+func (m *routeMux) downloadClassAsked() bool {
+	m.legMu.RLock()
+	defer m.legMu.RUnlock()
+	return m.downloadAsked
 }

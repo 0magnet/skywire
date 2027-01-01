@@ -1,6 +1,6 @@
 // Package router pkg/router/leg_direct.go c2-net-routing
 //
-// Gives each tunnel of a policy shaped session a direct leg for uploads beside its multihop leg.
+// Gives each tunnel of a policy shaped session a direct leg beside its multihop leg.
 package router
 
 import (
@@ -123,7 +123,7 @@ func (c *shapeConverge) composeDirect() bool {
 }
 
 // directAdd gives g a direct leg on the transport that the fewest tunnels use. They may
-// share it, because only uploads ride it.
+// share it, and a download there counts on its share only.
 func (c *shapeConverge) directAdd(g *RouteGroup, host legDirectHost, hops []routing.Hop, uses map[uuid.UUID]int, from Shape) bool {
 	hops = slices.DeleteFunc(slices.Clone(hops), func(h routing.Hop) bool { return shapeRetries.backedOff(h.TpID, c.now) })
 	if len(hops) == 0 {

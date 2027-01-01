@@ -74,6 +74,8 @@ type emuOpts struct {
 	// DropTypes makes both ends discard these packet types, like an older relay that does not
 	// know them.
 	DropTypes []routing.PacketType
+	// FlipControl runs the flip controller of both ends, which a live group always does.
+	FlipControl bool
 }
 
 // emuEnd is one side of the rig.
@@ -405,6 +407,9 @@ func (r *emuRig) wireEnd(e *emuEnd, fwd, rvs []routing.Rule, opts emuOpts, initi
 	go rg.serviceKnobLoop("tlp", routersettings.TLPCheckInterval, rg.tlpServiceFn)
 	go rg.serviceKnobLoop("send-window", routersettings.SendWindowRefreshInterval, rg.windowServiceFn)
 	go rg.serviceKnobLoop("reorder-stall", routersettings.ReorderStallInterval, rg.reorderStallServiceFn)
+	if opts.FlipControl {
+		go rg.serviceKnobLoop("unidir-flip", routersettings.UnidirFlipInterval, rg.unidirFlipServiceFn)
+	}
 	if opts.Liveness {
 		go rg.serviceKnobLoop("leg-liveness", routersettings.LegLivenessInterval, rg.legLivenessServiceFn)
 		go rg.serviceKnobLoop("leg-dataprogress", routersettings.LegDataProgressInterval, rg.legDataProgressServiceFn)

@@ -41,6 +41,7 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 		info.AgeMS = float64(time.Since(rg.createdAt)) / float64(time.Millisecond)
 	}
 	tpsCopy := legTransports(rg.legs)
+	download := rg.downloadLegAsked()
 	rg.mu.Unlock()
 
 	var stats []LegStats
@@ -101,6 +102,7 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 		if rg.mux != nil {
 			leg.Standby = rg.mux.isLegStandby(i)
 		}
+		leg.Download = tp != nil && tp.Entry.ID == download
 		info.Legs = append(info.Legs, leg)
 	}
 	if rg.mux != nil {
@@ -299,6 +301,8 @@ type MuxLeg struct {
 	// (docs/warm_standby_legs_rfc.md).
 	Alive   bool `json:"alive"`
 	Standby bool `json:"standby"`
+	// Download marks the leg this client asked the exit to send downloads on.
+	Download bool `json:"download,omitempty"`
 	// Hops is the full forward route with full PKs and per-hop latency where known. Empty if
 	// the path was not recorded.
 	Hops []RouteHopInfo `json:"hops,omitempty"`

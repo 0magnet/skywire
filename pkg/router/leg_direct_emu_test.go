@@ -251,8 +251,8 @@ func TestShapeGivesADirectTunnelAMultihopLeg(t *testing.T) {
 	}
 }
 
-// TestEmuDirectSession checks uploads use both legs and downloads only the multihop one, and
-// the downloads are faster than the direct path.
+// TestEmuDirectSession checks uploads use both legs, and downloads the multihop one after one
+// trial, in which they are faster than over the direct path.
 func TestEmuDirectSession(t *testing.T) {
 	rigs, shared := directSession(t, 2, 4, 5*emuMB, "2x2")
 	d := emuDirectAdd(t, shared, 32*emuMB/10, 135*time.Millisecond)
@@ -262,10 +262,10 @@ func TestEmuDirectSession(t *testing.T) {
 	time.Sleep(300 * time.Millisecond) // the first window service tick
 
 	var up, down []float64
-	direct := uint64(0)
+	direct, directDown := uint64(0), directSent(d, 1)
 	for i := range 6 {
 		rig := rigs[i%2]
-		sentUp, sentDown := directSent(d, 0), directSent(d, 1)
+		sentUp := directSent(d, 0)
 		x := rig.Transfer(emuUp, 8*emuMB, emuTimeout)
 		require.True(t, x.HashOK)
 		t.Logf("upload %d %.2f MB/s", i, 8/x.Elapsed.Seconds())
@@ -273,12 +273,12 @@ func TestEmuDirectSession(t *testing.T) {
 		up = append(up, 8/x.Elapsed.Seconds())
 		x = rig.Transfer(emuDown, 8*emuMB, emuTimeout)
 		require.True(t, x.HashOK)
-		require.Less(t, directSent(d, 1)-sentDown, uint64(emuMB), "download %d goes multihop", i)
 		down = append(down, 8/x.Elapsed.Seconds())
 	}
 	t.Logf("up %.2f down %.2f, %d of 48 MB direct", up, down, direct/emuMB)
 	require.Greater(t, direct, uint64(24*emuMB), "the direct leg carries most of the uploads")
 	require.Greater(t, directMedian(up), 3.2, "the direct path alone gives 4 MB/s without the ramp-up")
+	require.Less(t, directSent(d, 1)-directDown, uint64(9*emuMB), "one download of six learns the speed of the direct leg")
 	require.Greater(t, directMedian(down), 3.4, "the direct path alone gives 3.2 MB/s at most")
 }
 

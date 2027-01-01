@@ -58,10 +58,11 @@ type legSpeeds struct {
 	mu        sync.Mutex
 	legs      map[uuid.UUID]*legSpeed
 	flows     map[legFlowKey]legFlow
+	rates     map[uuid.UUID]*legRate // downloads, see leg_download_class.go
 }
 
 func newLegSpeeds(now time.Time) *legSpeeds {
-	return &legSpeeds{createdAt: now, legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{}}
+	return &legSpeeds{createdAt: now, legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{}, rates: map[uuid.UUID]*legRate{}}
 }
 
 func (s *legSpeeds) entryLocked(id uuid.UUID) *legSpeed {
@@ -170,6 +171,7 @@ type legDirection struct {
 	session  *legSpeeds
 	movedAt  time.Time // the last move
 	download downloadPlacement
+	class    downloadClass
 }
 
 // speedsLocked is the session's record. A tunnel has its own until legSpeedsShare joins it.

@@ -152,10 +152,16 @@ func downloadPlace(active []*RouteGroup, now time.Time, frozen bool) bool {
 			placed = append(placed, g)
 		}
 	}
+	if downloadClassPlace(placed, now, frozen) {
+		return true
+	}
 	if frozen {
 		return false
 	}
 	for _, g := range placed {
+		if g.direction.class.direct {
+			continue // its multihop leg is only the spare
+		}
 		legs := g.downloadLegs()
 		g.direction.mu.Lock()
 		from := g.direction.download.leg

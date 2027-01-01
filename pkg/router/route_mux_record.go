@@ -34,6 +34,7 @@ func (l *muxLeg) recordRecv(n uint64) {
 func (l *muxLeg) recordPayload(n uint64) {
 	if l != nil {
 		l.payloadBytes.Add(n)
+		l.recordBurst(n, time.Now().UnixNano())
 	}
 }
 

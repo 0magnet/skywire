@@ -119,12 +119,20 @@ all of them, with the code that serves a tunnel without a policy
 and an upload that keeps its window full for 300 ms uses the others too. The
 client also measures what each leg gives the download
 (`pkg/router/leg_direction.go`). A download that gets slow moves when its leg
-goes back to the pool, because the exit always sends on its first leg. The mux
-event is `download_moved`.
+goes back to the pool, because the exit always sends on its first leg of a class.
+
+In a tunnel with a direct and a multihop leg the client tells the exit which
+class to use (`pkg/router/leg_download_class.go`), with the packet of the
+operator's direction pin. Without it the exit moves downloads to the direct leg
+after a large upload, whatever that leg gives. The speed of a leg is what it
+delivers after the first MiB of a burst, and all tunnels of a session share it.
+An unknown leg gets one download as a trial. The leg that loses is tried again
+after 4 minutes, and that wait doubles up to 16. A tunnel counts on half of a leg
+that another tunnel uses. The mux event of both moves is `download_moved`.
 
 With a direct transport to the exit each tunnel holds one multihop leg first and
 one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
-direct transport, because no download rides it. All tunnels of a session use one
+direct transport. All tunnels of a session use one
 record of the speeds. A dial with a hop floor above 1 gets no direct leg.
 
 Downloads are spread by the app (`pkg/skysocks/tunnel_parallel_pick.go`). One

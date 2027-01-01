@@ -92,6 +92,10 @@ type legCounters struct {
 	// payloadBytes is unique payload, each seq credited to the leg it first arrived on, so the
 	// per-leg sum equals the transfer size.
 	payloadBytes atomic.Uint64 // atomic
+	// The burst fields measure the speed of downloads, see recordBurst.
+	burstAt, burstStart      atomic.Int64
+	burstSeen                atomic.Uint64
+	steadyBytes, steadyNanos atomic.Uint64
 	// dupBytes is inbound duplicate data (spurious retransmits) and repairBytes is inbound FEC
 	// repair frames.
 	dupBytes    atomic.Uint64 // atomic
@@ -252,6 +256,8 @@ type routeMux struct {
 	// flipPin is the manual pin (setFlipPin): 0 leaves the controller in charge, else it forces
 	// the mapping. Guarded by legMu.
 	flipPin byte
+	// downloadDirect is the leg class the client asked the exit for, once downloadAsked is set.
+	downloadAsked, downloadDirect bool
 	// Flip-controller hysteresis state (see unidir.go unidirFlipTick). Touched
 	// ONLY by the single unidir-flip loop goroutine, so no lock of their own.
 	flipUpHits   int
