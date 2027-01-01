@@ -6,6 +6,7 @@ package router
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -169,6 +170,8 @@ type emuRig struct {
 
 	inflight  atomic.Pointer[emuTransfer]
 	sendingUp atomic.Bool
+	// writeBytes is the size of each write of a transfer, 256 KB when zero.
+	writeBytes int64
 
 	// dropTypes are the packet types both ends discard on arrival (emuOpts).
 	dropTypes []routing.PacketType
@@ -541,7 +544,7 @@ func (r *emuRig) Transfer(dir emuDir, n int64, timeout time.Duration) *emuTransf
 
 	// Write in application-sized chunks so the send path segments them the
 	// way a proxy stream does.
-	const chunk = 256 * 1024
+	chunk := cmp.Or(r.writeBytes, 256*1024)
 	go func() {
 		for off := int64(0); off < n; off += chunk {
 			end := min(off+chunk, n)

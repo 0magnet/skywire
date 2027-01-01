@@ -26,9 +26,16 @@ func directionLeg(name string, up, down int64, rtt time.Duration) emuLegSpec {
 func directionRig(t *testing.T, pinned bool, legs ...emuLegSpec) *emuRig {
 	t.Helper()
 	rig := newEmuRig(t, emuOpts{Legs: legs, Directional: true, LegState: true})
+	directionShape(t, rig, pinned)
+	return rig
+}
+
+// directionShape gives a tunnel the policy shape.
+func directionShape(t *testing.T, rig *emuRig, pinned bool) {
+	t.Helper()
 	rig.A.rg.SetAppName(shapeEmuApp)
 	rig.A.rg.SetTunnelRole(tunnelRoleActive)
-	rig.A.rg.setSessionShape(fmt.Sprintf("1x%d", len(legs)))
+	rig.A.rg.setSessionShape(fmt.Sprintf("1x%d", len(rig.legs)))
 	for _, id := range legTpIDs(rig.A.rg)[1:] {
 		rig.A.rg.parkSpareLeg(id)
 	}
@@ -36,7 +43,6 @@ func directionRig(t *testing.T, pinned bool, legs ...emuLegSpec) *emuRig {
 		rig.A.rg.mux.setFlipPin(routing.DirectionPinDefault)
 	}
 	require.Eventually(t, func() bool { return len(activeLegIDs(rig.B.rg)) == 1 }, 5*time.Second, 10*time.Millisecond)
-	return rig
 }
 
 // directionMoves is the mux events of the client that moved the download.

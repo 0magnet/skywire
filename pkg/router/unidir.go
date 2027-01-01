@@ -432,15 +432,14 @@ func (m *routeMux) pickFanoutLeg(legs []groupLeg, payload []byte, cur int) int {
 	return -1
 }
 
-// forwardFanoutRoom reports whether the band has send room. It is a pure query with no
-// charge or cursor advance, since the parked writer polls it.
+// forwardFanoutRoom reports whether a frame can go out now. Without a band the confined leg
+// carries the upload alone, so only its room counts. The parked writer polls it.
 func (m *routeMux) forwardFanoutRoom(legs []groupLeg, cur int) bool {
-	for _, idx := range m.forwardFanoutLegs(legs, cur) {
-		if !m.tpSelector.Saturated(idx) {
-			return true
-		}
+	band := m.forwardFanoutLegs(legs, cur)
+	if len(band) == 0 {
+		return !m.tpSelector.Saturated(cur)
 	}
-	return false
+	return slices.ContainsFunc(band, func(idx int) bool { return !m.tpSelector.Saturated(idx) })
 }
 
 // forwardRetxLeg is the fastest band leg with room that is not on avoid, or -1. A retransmit
