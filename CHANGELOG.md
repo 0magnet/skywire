@@ -38,6 +38,14 @@ that turn out to be fast.
 - The visor and the proxy client no longer park different tunnels when a mux shape is set.
 - A second proxy client with its own name gets the status that its tunnel choice depends on.
 - Clearing the routing policy at runtime is saved as `none`.
+- UDP sockets that a visor opens through the host bridge work again after a reconnect when their port was still
+  in use at that moment. They stayed dead until the next reconnect.
+- The Files page keeps long file names in their own column, and the checkbox no longer covers the heading on
+  a phone.
+- The Transports page shows what a transport really moves per second instead of an estimate, finds transports by
+  the host name of the other visor, and no longer fades all buttons at each refresh.
+- "Remove all" on the Transports page removes only the matches while a search is active.
+- Removing the transport that the hypervisor itself uses no longer shows "unexpected EOF" when it worked.
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
   opened over plain http from another device, and says why. The browser cannot save a wallet there.
 - A proxy request on a tunnel whose route just died moves to another tunnel after about a second. It used
