@@ -274,6 +274,11 @@ func (m *routeMux) selectConfinedForwardFor(legs []groupLeg, payload []byte,
 // forwardCandidates widens in three passes: wanted class and active, then any active, then
 // any live leg with a rule, so a parked group still sends.
 func (m *routeMux) forwardCandidates(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) []int {
+	if m.oneWay.Load() {
+		if cand := m.oneWayUploadCandidates(legs, wantDirect, dst, src); len(cand) > 0 {
+			return cand
+		}
+	}
 	live := func(idx int) bool {
 		tp := legs[idx].tp
 		return tp != nil && !tp.Closed()
@@ -332,7 +337,7 @@ func (m *routeMux) confinedForwardLeg(legs []groupLeg, wantDirect bool, dst, src
 	now := time.Now().UnixNano()
 	if m.confinedFwdIdx >= 0 && m.confinedFwdIdx < len(legs) &&
 		now-m.confinedFwdAtNano < int64(confinedForwardRefresh) {
-		if tp := legs[m.confinedFwdIdx].tp; tp != nil && !tp.Closed() && m.legReadyAt(m.confinedFwdIdx) {
+		if tp := legs[m.confinedFwdIdx].tp; tp != nil && !tp.Closed() && m.forwardLegUsable(m.confinedFwdIdx) {
 			return m.confinedFwdIdx
 		}
 	}

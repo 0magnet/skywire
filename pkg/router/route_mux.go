@@ -319,6 +319,10 @@ type routeMux struct {
 	// fills the confined leg's window (unidir.go).
 	fwdFan forwardFanout
 
+	// oneWay keeps upload and download on one leg each (one_way_legs.go). Atomic because
+	// waitSendWindow reads it without rg.mu.
+	oneWay atomic.Bool
+
 	// onForwardFanout is called when that latch moves. It runs with or without locks held, so
 	// it must take none.
 	onForwardFanout func(on bool, idx int, reason string)

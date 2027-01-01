@@ -271,8 +271,8 @@ func (rg *RouteGroup) policyShape() string {
 	return rg.sessionShape
 }
 
-// setSessionShape records the routing policy's shape for this tunnel's session. Legs past
-// the first are then warm spares, so one leg carries.
+// setSessionShape records the routing policy's shape for this tunnel's session. New legs are
+// warm spares until keepOneWayLegs needs them.
 func (rg *RouteGroup) setSessionShape(shape string) {
 	if _, err := parseShape(shape); err != nil {
 		rg.logger.WithError(err).Warnf("Ignoring the routing policy's session shape %q", shape)
@@ -301,7 +301,7 @@ func (rg *RouteGroup) parkSpareLeg(id uuid.UUID) {
 	}
 	rg.sendLegStateByID(id, true)
 	rg.resendHeldOn([]uuid.UUID{id}, "spare")
-	rg.noteLegEvent(MuxEventLegParked, "session shape: one leg carries, this one is its warm spare",
+	rg.noteLegEvent(MuxEventLegParked, "session shape: this leg is a warm spare",
 		MuxByAdaptive, idx, rg.legCount(), tp, nil)
 }
 
