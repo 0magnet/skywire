@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/logging"
@@ -97,13 +98,25 @@ func directionCarrier(t *testing.T, rig *emuRig, dir emuDir) int {
 	return -1
 }
 
+// directionShown records that a leg of the session, not of this tunnel, uploaded 4 MB/s.
+func directionShown(rig *emuRig) {
+	d := &rig.A.rg.direction
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	d.speedsLocked(now).upload.note(nil, uuid.New(), 4*emuMB, now.Add(-2*legFlowFresh))
+}
+
 // directionAge makes what the tunnel measured older, in place of a wait.
 func directionAge(rig *emuRig, age time.Duration) {
 	d := &rig.A.rg.direction
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.movedAt = d.movedAt.Add(-age)
-	for _, v := range d.upload.speeds {
+	s := d.session.upload
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.legs {
 		v.latestAt, v.bestAt, v.retryAt = v.latestAt.Add(-age), v.bestAt.Add(-age), v.retryAt.Add(-age)
 	}
 }
@@ -124,6 +137,7 @@ func TestEmuUploadLeavesCollapsedLeg(t *testing.T) {
 func TestEmuDirectionsPartAndRejoin(t *testing.T) {
 	rig := directionRig(t, false, directionLeg("down", emuMB, 4*emuMB, 65*time.Millisecond),
 		directionLeg("up", 4*emuMB, emuMB, 65*time.Millisecond))
+	directionShown(rig)
 	directionUpload(t, rig, 12*emuMB, 0, nil)
 	require.Equal(t, 1, directionCarrier(t, rig, emuUp))
 	require.Equal(t, 0, directionCarrier(t, rig, emuDown))
@@ -162,6 +176,7 @@ func TestEmuUploadKeepsToItsLeg(t *testing.T) {
 func TestEmuDirectionsBothBusy(t *testing.T) {
 	rig := directionRig(t, false, directionLeg("down", emuMB, 4*emuMB, 65*time.Millisecond),
 		directionLeg("up", 4*emuMB, emuMB, 65*time.Millisecond))
+	directionShown(rig)
 	before := rig.legSentBytes(rig.B)
 	down := make(chan *emuTransfer, 1)
 	go func() { down <- rig.Transfer(emuDown, 24*emuMB, emuTimeout) }()
@@ -218,8 +233,9 @@ func TestEmuDownloadLeavesCollapsedLeg(t *testing.T) {
 			t.Logf("%.1f s, %v", x.Elapsed.Seconds(), moves)
 			require.True(t, x.HashOK)
 			require.Less(t, x.Elapsed, 20*time.Second)
-			require.Len(t, moves, 1)
-			require.Equal(t, MuxEventDownloadMoved, moves[0].Event)
+			require.NotEmpty(t, moves)
+			require.LessOrEqual(t, len(moves), 2, "the upload leaves the leg first")
+			require.Equal(t, MuxEventDownloadMoved, moves[len(moves)-1].Event)
 			require.False(t, rig.A.tps[0].Closed(), "the slow chain goes back to the pool")
 		}
 		return
@@ -232,6 +248,7 @@ func TestEmuUploadThirdLegIsSpare(t *testing.T) {
 	rig := directionRig(t, false, directionLeg("down", emuMB, 4*emuMB, 65*time.Millisecond),
 		directionLeg("bad", emuMB/2, emuMB, 65*time.Millisecond),
 		directionLeg("good", 4*emuMB, emuMB, 65*time.Millisecond))
+	directionShown(rig)
 	directionUpload(t, rig, 32*emuMB, 0, nil)
 	require.Equal(t, 2, directionCarrier(t, rig, emuUp))
 	require.Equal(t, 0, directionCarrier(t, rig, emuDown))
@@ -246,7 +263,10 @@ func TestDownloadPlaceHeld(t *testing.T) {
 	now := time.Now()
 	d := &rig.A.rg.direction
 	d.download = downloadPlacement{leg: rig.ids[0], windows: downloadSlowWindows, slowest: []float64{1e6},
-		windowAt: now, speeds: legSpeeds{rig.ids[0]: {best: 5e6, bestAt: now, latest: 1e6, latestAt: now}}}
+		windowAt: now}
+	speeds := d.speedsLocked(now).download
+	speeds.note(d, rig.ids[0], 5e6, now)
+	speeds.note(d, rig.ids[0], 1e6, now)
 	require.False(t, downloadPlace([]*RouteGroup{rig.A.rg}, now, true))
 	require.Empty(t, directionMoves(rig))
 	_, due := d.downloadStep(now, rig.ids, 0)

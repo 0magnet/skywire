@@ -123,6 +123,10 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 	if source != shapeSourceKnob || target.Tunnels() < 1 {
 		return shapeVerdictAuto
 	}
+	legSpeedsShare(live, now)
+	for _, g := range live {
+		g.uploadPlace(time.Now()) // an idle tunnel has no other tick, and its next request has to go right
+	}
 	frozen := live[0].knobs().Bool(routersettings.MuxShapeHold)
 	if downloadPlace(live, now, frozen) {
 		return shapeVerdictMoved
@@ -262,13 +266,13 @@ func (c *shapeConverge) compose(g *RouteGroup, from Shape, why string) bool {
 	cand := cands[0]
 	picked := false
 	for _, x := range cands {
-		if !shapeRetries.backedOff(x.rg.firstLegTpID(), c.now) {
+		if first := x.rg.firstLegTpID(); !shapeRetries.backedOff(first, c.now) && !g.downloadSlowKnown(first, c.now) {
 			cand, picked = x, true
 			break
 		}
 	}
 	if !picked {
-		c.blocked(from, fmt.Sprintf("all %d takeable chains are inside their retry backoff", len(cands)))
+		c.blocked(from, fmt.Sprintf("all %d takeable chains are inside their retry backoff or were slow", len(cands)))
 		return false
 	}
 	tp := cand.rg.firstLegTpID()

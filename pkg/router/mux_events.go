@@ -77,6 +77,8 @@ const (
 	// legs measured (leg_direction.go). Reason has the speeds.
 	MuxEventUploadMoved   = "upload_moved"
 	MuxEventDownloadMoved = "download_moved"
+	// MuxEventUploadKept is a trial that ended without another move.
+	MuxEventUploadKept = "upload_kept"
 	// MuxEventReorderWedge and ...Cleared bracket a receive frontier stuck past reorderTimeout.
 	// They are group events (LegIndex -1).
 	MuxEventReorderWedge        = "reorder_wedge"

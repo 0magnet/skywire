@@ -21,25 +21,22 @@ const (
 // downloadPlacement decides which leg the download rides. Guarded by legDirection.mu. The
 // exit never leaves its first leg, so a download moves when its leg goes back to the pool.
 type downloadPlacement struct {
-	speeds   legSpeeds
 	payload  map[uuid.UUID]uint64
 	windowAt time.Time
-	leg      uuid.UUID // the leg that carried most of the last window
-	bps      float64   // the last window, all legs
-	windows  int       // windows in a row with a download on leg
-	slowest  []float64 // the last downloadSlowWindows windows
-	baseline float64   // the speed before the last move, 0 once it is judged
-	waits    legSpeed  // the wait after a move that gained nothing
+	leg      uuid.UUID     // the leg that carried most of the last window
+	bps      float64       // the last window, all legs
+	windows  int           // windows in a row with a download on leg
+	slowest  []float64     // the last downloadSlowWindows windows
+	baseline float64       // the speed before the last move, 0 once it is judged
+	wait     time.Duration // after a move that gained nothing
+	retryAt  time.Time
 	moving   bool
 }
 
 // downloadSample folds the payload each leg delivered so far into the speed of the leg that
 // carries the download.
 func (d *legDirection) downloadSample(now time.Time, payload map[uuid.UUID]uint64, floor float64) {
-	p := &d.download
-	if p.speeds == nil {
-		p.speeds = legSpeeds{}
-	}
+	p, speeds := &d.download, d.speedsLocked(now).download
 	elapsed := now.Sub(p.windowAt)
 	if elapsed < downloadWindow {
 		return
@@ -68,10 +65,10 @@ func (d *legDirection) downloadSample(now time.Time, payload map[uuid.UUID]uint6
 	if len(p.slowest) > downloadSlowWindows {
 		p.slowest = p.slowest[1:]
 	}
-	p.speeds.note(leg, p.bps, now)
+	speeds.note(d, leg, p.bps, now)
 	if p.baseline > 0 && p.windows >= downloadSlowWindows {
 		if p.level() >= legSpeedGain*p.baseline {
-			p.waits = legSpeed{}
+			p.wait, p.retryAt = 0, time.Time{}
 		}
 		p.baseline = 0
 	}
@@ -89,24 +86,21 @@ func (p *downloadPlacement) level() float64 {
 // downloadStep returns why the download should leave its leg, if it should. session is what
 // all tunnels to this exit receive, because tunnels that share a line are all slower.
 func (d *legDirection) downloadStep(now time.Time, legs []uuid.UUID, session float64) (legMove, bool) {
-	p := &d.download
+	p, speeds := &d.download, d.speedsLocked(now).download
 	if p.windows < downloadSlowWindows || p.moving || d.upload.trial != nil ||
-		now.Sub(d.movedAt) < legMoveInterval || now.Before(p.waits.retryAt) {
+		now.Sub(d.movedAt) < legMoveInterval || now.Before(p.retryAt) {
 		return legMove{}, false
 	}
 	level := p.level()
-	shown, by := p.speeds.best(p.leg, now), "this leg"
-	to, other := p.speeds.fastest(legs, p.leg, now)
-	if other > shown {
-		shown, by = other, "the other leg"
-	}
+	shown := speeds.shown(now)
+	to, other := speeds.fastest(d, legs, p.leg, now)
 	if legSpeedCollapse*max(level, session) >= shown {
 		return legMove{}, false
 	}
 	if other < legSpeedGain*level {
 		to = uuid.Nil
 		for _, id := range legs {
-			if id != p.leg && p.speeds.latest(id, now) == 0 {
+			if id != p.leg && speeds.share(d, id, now) == 0 {
 				to = id
 				break
 			}
@@ -115,11 +109,11 @@ func (d *legDirection) downloadStep(now time.Time, legs []uuid.UUID, session flo
 	if to == uuid.Nil {
 		return legMove{}, false
 	}
-	waits := legSpeeds{p.leg: &p.waits}
-	waits.trialLost(p.leg, now) // until the next windows prove a gain
+	p.wait = min(max(2*p.wait, legRetryWait), legRetryWaitMax) // until the next windows prove a gain
+	p.retryAt = now.Add(p.wait)
 	d.movedAt, p.moving, p.baseline = now, true, level
-	return legMove{to: to, reason: fmt.Sprintf("the download ran at %s or less for %d s, %s has shown %s",
-		legSpeedText(level), downloadSlowWindows, by, legSpeedText(shown))}, true
+	return legMove{to: to, reason: fmt.Sprintf("the download ran at %s or less for %d s, this session has shown %s",
+		legSpeedText(level), downloadSlowWindows, legSpeedText(shown))}, true
 }
 
 // downloadLook samples the download of g and returns its speed in the last window.
@@ -184,4 +178,13 @@ func (rg *RouteGroup) downloadMove(from, upload uuid.UUID, move legMove) {
 	idx, tp := rg.legByID(move.to)
 	rg.noteLegEvent(MuxEventDownloadMoved, fmt.Sprintf("leg %d went back to the pool, %s", prev, move.reason),
 		MuxByAdaptive, idx, rg.legCount(), tp, nil)
+}
+
+// downloadSlowKnown reports whether the session saw a slow download on this leg not long
+// ago, so the leg that a download just left is not taken back at once.
+func (rg *RouteGroup) downloadSlowKnown(id uuid.UUID, now time.Time) bool {
+	rg.direction.mu.Lock()
+	speeds := rg.direction.speedsLocked(now).download
+	rg.direction.mu.Unlock()
+	return speeds.slowKnown(id, now)
 }
