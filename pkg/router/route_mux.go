@@ -262,6 +262,8 @@ type routeMux struct {
 	// the mapping. Guarded by legMu.
 	flipPin byte
 	// downloadDirect is the leg class the client asked the exit for, once downloadAsked is set.
+	// uploadRates is the speed of each leg for uploads (leg_upload_rate.go).
+	uploadRates                   legUploadRates
 	downloadAsked, downloadDirect bool
 	// Flip-controller hysteresis state (see unidir.go unidirFlipTick). Touched
 	// ONLY by the single unidir-flip loop goroutine, so no lock of their own.

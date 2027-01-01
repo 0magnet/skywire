@@ -56,9 +56,15 @@ type Client struct {
 	recvStamp map[*yamux.Session]*tunnelMeter
 	// pathRates is the line rate by first transport, see pathRateSwitch. Guarded by sessionsMu.
 	pathRates map[string]lineRate
-	listener  net.Listener
-	once      sync.Once
-	closeC    chan struct{}
+	// uploadRates is the upload speed by transport, guarded by sessionsMu. uploadTargets are
+	// the targets of recent uploads, guarded by streamsMu (tunnel_upload_pick.go).
+	uploadRates   map[string]legUpload
+	uploadTargets map[string]time.Time
+	// uploadEnded asks for a new snapshot, which has the speeds that the upload showed.
+	uploadEnded atomic.Bool
+	listener    net.Listener
+	once        sync.Once
+	closeC      chan struct{}
 	// keepAliveDone is closed when sessionKeepAliveLoop returns, so a caller can
 	// join the loop before tearing down what it depends on.
 	keepAliveDone chan struct{}
@@ -364,7 +370,9 @@ type tunnelMeter struct {
 	line     lineRate    // tunnel_line_rate.go
 	speed    tunnelSpeed // tunnel_speed_probe.go
 	path     tunnelPath  // tunnel_parallel_pick.go
-	loneAt   time.Time   // when a lone stream last started here
+	// uploadLegs are the transports that an upload can use. Client.sessionsMu guards it.
+	uploadLegs []string
+	loneAt     time.Time // when a lone stream last started here
 	// snubC is closed while the tunnel is snubbed and replaced on un-snub, so chunks can select
 	// on it. Guarded by mu.
 	snubC chan struct{}
@@ -600,6 +608,7 @@ type pickKind int
 const (
 	pickLone    pickKind = iota // the entry stream, a rescue tail, an upload probe/replay
 	pickSibling                 // one of several parallel chunk streams
+	pickUpload                  // a stream to a target that got uploads before
 )
 
 // newYamuxSession wraps a dialed conn in a metered yamux client session with skysocks's
@@ -1501,7 +1510,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	lines := make([]float64, len(c.sessions))
 	steady := make([]bool, len(c.sessions))
 	probes := make([]float64, len(c.sessions))
-	uploads := make([]float64, len(c.sessions))
+	uploads, expected := make([]float64, len(c.sessions)), make([]float64, len(c.sessions))
 	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
 	best := 0.0
 	anyBusy := false
@@ -1553,6 +1562,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
 			paths[i], carrying[i] = m.pathCarrying(now, counts[i])
 			uploads[i], _ = m.capacityTx(now)
+			expected[i] = c.uploadRateOf(m, now)
 		}
 	}
 	if dir == pickAny {
@@ -1561,6 +1571,11 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 		idx := pickParallelIndex(counts, rtts, credits, paths, carrying)
 		if idx < 0 {
 			idx = pickLoneUpload(pickLoneIndex(counts, rtts, credits), counts, rtts, credits, uploads)
+		}
+		if kind == pickUpload {
+			if i := pickUploadIndex(idx, counts, rtts, expected, c.uploadsBySession()); i >= 0 {
+				idx = i
+			}
 		}
 		if idx < 0 {
 			idx = leastLoaded(counts)
@@ -1774,7 +1789,7 @@ func (c *Client) serveBrowserConn(conn net.Conn) {
 func (c *Client) serveViaExit(conn net.Conn, br browserRequest) {
 	// pickSession is nil only when every tunnel is closed, and a sentinel error then takes the
 	// failed-open path.
-	sess := c.pickSession()
+	sess := c.pickSessionTo(br.target())
 	if sess == nil {
 		c.accept.pickNil.Add(1)
 		c.serveRouteDown(conn, br, errAllTunnelsDown)
@@ -1949,6 +1964,7 @@ func (c *Client) sessionKeepAliveLoop() {
 			}
 		case now := <-lineTicker.C:
 			c.sampleLineRates(now)
+			c.noteUploadTargets(now)
 		case s := <-rttDoneC:
 			delete(rttInFlight, s)
 		case <-poolTicker.C:
@@ -2451,6 +2467,12 @@ func (c *Client) addStream(key streamKey, target string) (up, down *atomic.Uint6
 
 func (c *Client) removeStream(key streamKey) {
 	c.streamsMu.Lock()
+	if m, known := c.streams[key]; known {
+		c.noteUploadTargetLocked(&m, time.Now())
+		if upload, _ := m.uploading(); upload {
+			c.uploadEnded.Store(true)
+		}
+	}
 	delete(c.streams, key)
 	c.streamsMu.Unlock()
 }

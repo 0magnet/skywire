@@ -80,6 +80,7 @@ func (c *Client) applyTunnelPaths(snap proxystatus.Snapshot) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
 	now := time.Now()
+	c.applyUploadRates(tunnels, now)
 	for _, m := range c.recvStamp {
 		if t, known := tunnels[m.port]; known {
 			m.mu.Lock()

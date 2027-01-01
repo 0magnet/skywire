@@ -111,6 +111,9 @@ func (m *routeMux) onSACKReceived(lastContig uint32, words []uint64, dsackSeq ui
 	if deferred > 0 {
 		m.retxDeferredYoung.Add(uint64(deferred))
 	}
+	if m.forwardSender() {
+		m.uploadRatesNote(time.Now().UnixNano())
+	}
 	m.signalWindow() // purged entries may have freed per-leg window for a parked writer
 	return retx
 }

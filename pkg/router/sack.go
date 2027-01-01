@@ -2,6 +2,7 @@
 package router
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -277,6 +278,13 @@ func (rb *retxBuffer) AckedBytes(tp uuid.UUID) uint64 {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	return rb.ackedByTp[tp]
+}
+
+// ackedByLeg copies the acked bytes of every transport.
+func (rb *retxBuffer) ackedByLeg() map[uuid.UUID]uint64 {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	return maps.Clone(rb.ackedByTp)
 }
 
 // SetTpID re-tags seq's last-send transport (a retransmit moved it). No-op for

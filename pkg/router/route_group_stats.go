@@ -101,6 +101,10 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 		}
 		if rg.mux != nil {
 			leg.Standby = rg.mux.isLegStandby(i)
+			if tp != nil {
+				bps, age := rg.mux.uploadRate(tp.Entry.ID)
+				leg.UploadBps, leg.UploadAgeMS = bps, float64(age)/float64(time.Millisecond)
+			}
 		}
 		leg.Download = tp != nil && tp.Entry.ID == download
 		info.Legs = append(info.Legs, leg)
@@ -303,6 +307,10 @@ type MuxLeg struct {
 	Standby bool `json:"standby"`
 	// Download marks the leg this client asked the exit to send downloads on.
 	Download bool `json:"download,omitempty"`
+	// UploadBps is what the leg delivered in the last upload that kept it busy, and
+	// UploadAgeMS how long ago that was. 0 is unknown.
+	UploadBps   float64 `json:"upload_bps,omitempty"`
+	UploadAgeMS float64 `json:"upload_age_ms,omitempty"`
 	// Hops is the full forward route with full PKs and per-hop latency where known. Empty if
 	// the path was not recorded.
 	Hops []RouteHopInfo `json:"hops,omitempty"`

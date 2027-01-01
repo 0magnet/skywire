@@ -376,6 +376,10 @@ type MuxLegInfo struct {
 	Standby        bool    `json:"standby"`
 	// Download marks the leg this client asked the exit to send downloads on.
 	Download bool `json:"download,omitempty"`
+	// UploadBps is what the leg delivered in the last upload that kept it busy, and
+	// UploadAgeMS how long ago that was. 0 is unknown.
+	UploadBps   float64 `json:"upload_bps,omitempty"`
+	UploadAgeMS float64 `json:"upload_age_ms,omitempty"`
 	// Hops is the leg's full forward route (every hop to the destination),
 	// with full PKs and per-hop transport type + latency where known.
 	Hops []MuxHopInfo `json:"hops,omitempty"`

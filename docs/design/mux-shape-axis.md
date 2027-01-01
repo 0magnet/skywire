@@ -134,6 +134,14 @@ An unknown leg gets one download as a trial. The leg that loses is tried again
 after 4 minutes, and that wait doubles up to 16. A tunnel counts on half of a leg
 that another tunnel uses. The mux event of both moves is `download_moved`.
 
+The client also measures what each leg delivers to an upload
+(`pkg/router/leg_upload_rate.go`), from the acks. The proxy adds up the legs of a
+tunnel and sends an upload over the best one
+(`pkg/skysocks/tunnel_upload_pick.go`). Nothing tells that a new stream is an
+upload, so this is for targets that got an upload in the last hour. A speed
+counts for 8 minutes, and a leg of unknown speed counts like the best one, so
+that it is tried.
+
 With a direct transport to the exit each tunnel holds one multihop leg first and
 one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
 direct transport. All tunnels of a session use one

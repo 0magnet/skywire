@@ -85,7 +85,7 @@ func (c *Client) pullCapacityPriors(now time.Time) {
 	if c.appProxyStatus == nil {
 		return
 	}
-	if !c.priorsAt.IsZero() && now.Sub(c.priorsAt) < setTunnelPriorRefresh() {
+	if !c.uploadEnded.Swap(false) && !c.priorsAt.IsZero() && now.Sub(c.priorsAt) < setTunnelPriorRefresh() {
 		return
 	}
 	c.priorsAt = now
