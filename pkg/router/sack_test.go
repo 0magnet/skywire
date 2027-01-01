@@ -362,3 +362,46 @@ func TestRetxBufferPerTransportAccounting(t *testing.T) {
 		t.Fatalf("acked on a = %d, want 0 (eviction is not delivery)", got)
 	}
 }
+
+// TestRetxOwed checks a frame that another leg took over still counts against the first one, until
+// a later frame or the answer to a ping proves that it got through.
+func TestRetxOwed(t *testing.T) {
+	rb, slow, other := newRetxBuffer(128), uuid.New(), uuid.New()
+	rb.Store(1, []byte{1}, slow)
+	rb.entries[1].sentAt = time.Now().Add(-3 * time.Second)
+	rb.Copied(1, other)
+	assert.InDelta(t, 3, rb.Owed(slow).Seconds(), 0.5)
+	assert.Less(t, rb.Owed(other), time.Second)
+	rb.ProcessSACK(1, nil, 0)
+	assert.InDelta(t, 3, rb.Owed(slow).Seconds(), 0.5, "the ack is for the other leg")
+
+	rb.Store(2, []byte{2}, slow)
+	rb.ProcessSACK(2, nil, 0)
+	assert.Zero(t, rb.Owed(slow))
+
+	rb.Store(3, []byte{3}, slow)
+	rb.entries[3].sentAt = time.Now().Add(-3 * time.Second)
+	rb.owedByTp[slow].proven = time.Time{}
+	rb.OwedUntil(slow, time.Now().Add(-time.Second))
+	assert.Zero(t, rb.Owed(slow))
+}
+
+// TestRetxWaitFromWrite checks the wait for an ack starts when the leg takes the frame from its
+// queue, and that one which waits there is not copied to the same leg.
+func TestRetxWaitFromWrite(t *testing.T) {
+	rb, leg, now := newRetxBuffer(128), uuid.New(), time.Now()
+	rb.Store(3, []byte{3}, leg)
+	rb.Queued(3)
+	rb.entries[3].sentAt = now.Add(-time.Minute)
+	assert.True(t, rb.QueuedOn(3, leg))
+	rb.Written(3, leg)
+	assert.False(t, rb.QueuedOn(3, leg))
+	overdue, _ := rb.RetxOverdue(3, time.Now(), time.Second)
+	assert.False(t, overdue)
+
+	rb.Copied(3, leg)
+	overdue, _ = rb.RetxOverdue(3, time.Now().Add(1500*time.Millisecond), time.Second)
+	assert.False(t, overdue, "the second copy gets twice the time")
+	overdue, _ = rb.RetxOverdue(3, time.Now().Add(2500*time.Millisecond), time.Second)
+	assert.True(t, overdue)
+}

@@ -381,6 +381,7 @@ func newRouteMux(logger *logging.Logger, sackEnabled bool) *routeMux {
 	// Feed send-to-ack delays to RACK, since under load queuing dominates and only this sees it.
 	m.retxBuf.onAckDelay = m.recordAckDelay
 	m.retxBuf.onAckDelayTp = m.recordAckDelayTp
+	m.retxBuf.onAckDelayLeastTp = m.recordAckDelayLeastTp
 	// Default to ECF, which spills to a slower leg only when the fastest is full, so the
 	// reorder frontier does not stall. A routing policy can override it.
 	m.tpSelector.SetMode(WeightModeECF)

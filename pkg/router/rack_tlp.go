@@ -164,6 +164,13 @@ func (m *routeMux) tlpProbeSeq(now time.Time) (uint32, bool) {
 	if now.Sub(time.Unix(0, last)) < wait {
 		return 0, false // not idle long enough
 	}
+	// A tail that still waits in a deep queue is not lost, and a copy only makes the queue longer.
+	_, leg, _ := m.retxBuf.SentInfo(tail)
+	if basis := time.Duration(m.legDelayBasisMs(leg)*m.rackFactor()) * time.Millisecond; m.retxBuf.QueuedOn(tail, leg) || (tail != 0 && basis > 0) {
+		if overdue, _ := m.retxBuf.RetxOverdue(tail, now, basis); !overdue {
+			return 0, false
+		}
+	}
 	m.tlpProbeCount.Add(1)
 	return tail, true
 }

@@ -100,6 +100,9 @@ func (rg *RouteGroup) retxPush(seq uint32) bool {
 		rg.mux.retxSendErrors.Add(1)
 		return true // a later ack asks for it again
 	}
+	if rg.mux.retxBuf.QueuedOn(seq, tp.Entry.ID) {
+		return true // it did not leave yet, so a second one brings nothing
+	}
 	if !leg.queue.reserve(len(payload)) {
 		return false
 	}
@@ -112,7 +115,8 @@ func (rg *RouteGroup) retxPush(seq uint32) bool {
 	if !untried {
 		rg.mux.retxBuf.RetxCycleRestart(seq)
 	}
-	rg.mux.retxSetTp(seq, tp.Entry.ID)
+	rg.mux.retxBuf.Copied(seq, tp.Entry.ID)
+	rg.mux.retxBuf.Queued(seq)
 	if leg.queue.push(legFrame{packet: packet, tp: tp, ruleID: rule.KeyRouteID(), seq: seq, room: len(payload), again: true}) {
 		go rg.legSendLoop(leg)
 	}

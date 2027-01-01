@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -442,19 +440,36 @@ func (m *routeMux) forwardFanoutRoom(legs []groupLeg, cur int) bool {
 	return slices.ContainsFunc(band, func(idx int) bool { return !m.tpSelector.Saturated(idx) })
 }
 
-// forwardRetxLeg is the fastest band leg with room that is not on avoid, or -1. A retransmit
-// queued behind a full leg blocks the reader of the acks. Caller holds rg.mu.
-func (m *routeMux) forwardRetxLeg(legs []groupLeg, avoid uuid.UUID) int {
-	if m.tpSelector == nil || m.retxBuf == nil || !m.forwardFanoutActive() {
+// legArrivalMs is how long a frame needs on a transport now, with what waits before it. Zero is
+// unknown.
+func (m *routeMux) legArrivalMs(tp *transport.ManagedTransport) float64 {
+	delay := m.legDelayBasisMs(tp.Entry.ID)
+	if delay <= 0 {
+		delay = tp.GetLatency()
+	}
+	if delay <= 0 {
+		return 0
+	}
+	return max(delay, float64(m.retxBuf.Owed(tp.Entry.ID))/float64(time.Millisecond))
+}
+
+// forwardRetxLeg is the leg on which a retransmit of an upload arrives first, or -1. The confined
+// leg is often the one that holds the frame up. Caller holds rg.mu.
+func (m *routeMux) forwardRetxLeg(legs []groupLeg) int {
+	if m.retxBuf == nil {
 		return -1
 	}
-	m.feedInflight(legs)
-	for _, idx := range m.forwardFanoutLegs(legs, m.confinedForwardIdx()) {
-		if legs[idx].tp.Entry.ID != avoid && !m.tpSelector.Saturated(idx) {
-			return idx
+	best, least := -1, 0.0
+	for idx := range legs {
+		tp := legs[idx].tp
+		if tp == nil || tp.Closed() || !m.legReadyAt(idx) {
+			continue
+		}
+		if ms := m.legArrivalMs(tp); ms > 0 && (best < 0 || ms < least) {
+			best, least = idx, ms
 		}
 	}
-	return -1
+	return best
 }
 
 // selectByDirection picks a leg of the wanted class, preferring active ready, active, ready

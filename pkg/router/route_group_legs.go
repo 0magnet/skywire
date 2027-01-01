@@ -518,7 +518,7 @@ func (rg *RouteGroup) nextRetxTransport(avoid uuid.UUID) (*transport.ManagedTran
 	// Directional confinement pins the forward direction to one leg, and a retransmit must not
 	// break out of it. An upload that fans out has other legs, so it avoids the last one.
 	if directional, wantDirect, dstPK, srcPK := rg.mux.dirConfig(); directional && rg.mux.forwardSender() {
-		if idx := rg.mux.forwardRetxLeg(rg.legs, avoid); idx >= 0 {
+		if idx := rg.mux.forwardRetxLeg(rg.legs); idx >= 0 {
 			return rg.legs[idx].tp, rg.legs[idx].fwd, rg.mux.legAt(idx), nil
 		}
 		if tp, rule, idx, ok := rg.mux.selectConfinedForward(rg.legs, wantDirect, dstPK, srcPK); ok {

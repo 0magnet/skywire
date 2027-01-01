@@ -167,6 +167,20 @@ func (m *routeMux) recordAckDelayTp(tpID uuid.UUID, d time.Duration) {
 	}
 }
 
+// recordAckDelayLeastTp raises the estimate of a leg that is known too low, and keeps it while
+// only retransmits are acked. Else it ends in a storm, and each copy is judged by an idle leg.
+func (m *routeMux) recordAckDelayLeastTp(tpID uuid.UUID, least time.Duration) {
+	now := time.Now().UnixNano()
+	m.ackDelayByTpMu.Lock()
+	defer m.ackDelayByTpMu.Unlock()
+	e := m.ackDelayByTp[tpID]
+	if e == nil || now-e.lastNano > int64(ackDelayStale) {
+		return
+	}
+	e.ms = max(e.ms, float64(least)/float64(time.Millisecond))
+	e.lastNano = now
+}
+
 // setLegE2ERTT records one leg's smoothed end-to-end round-trip latency (ms),
 // as measured by the leg-liveness pong. Non-positive values are ignored.
 func (m *routeMux) setLegE2ERTT(tpID uuid.UUID, ms float64) {
@@ -179,6 +193,9 @@ func (m *routeMux) setLegE2ERTT(tpID uuid.UUID, ms float64) {
 	}
 	m.legE2EByTp[tpID] = ms
 	m.legE2EMu.Unlock()
+	if m.retxBuf != nil {
+		m.retxBuf.OwedUntil(tpID, time.Now().Add(-time.Duration(ms)*time.Millisecond))
+	}
 }
 
 // legE2ERttMsTp returns the leg's smoothed end-to-end RTT in ms, 0 if no pong. It does not
@@ -307,4 +324,7 @@ func (m *routeMux) forgetLeg(tpID uuid.UUID) {
 	m.legE2EMu.Lock()
 	delete(m.legE2EByTp, tpID)
 	m.legE2EMu.Unlock()
+	if m.retxBuf != nil {
+		m.retxBuf.OwedForget(tpID)
+	}
 }

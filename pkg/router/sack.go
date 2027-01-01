@@ -173,9 +173,44 @@ type retxEntry struct {
 	// storms.
 	lastTxAt  time.Time
 	retxCount uint8
+	copies    uint8 // retransmits given to a leg, which retxCount follows
+	// queued is set while the latest copy waits in the send queue of its leg.
+	queued bool
+	// writeAt is when the latest copy was written. Zero stands for sentAt.
+	writeAt time.Time
 	// tried lists the transports this sequence has been sent on since its
 	// retransmits last cycled through every ready leg (see TriedTps).
 	tried []uuid.UUID
+}
+
+// overdueAfter is how long the latest copy is given when the first one gets wait. It doubles
+// with each copy, as every copy makes the queue it waits in longer.
+func (e *retxEntry) overdueAfter(wait time.Duration) time.Duration {
+	return wait << min(e.retxCount, uint8(routersettings.RackRetxBackoffMaxShift.Int())) //nolint:gosec
+}
+
+// age is the time since the latest copy was written. While it waits for that it is the time since
+// it was asked for.
+func (e *retxEntry) age(now time.Time) time.Duration {
+	if e.lastTxAt.After(e.sentAt) {
+		return now.Sub(e.lastTxAt)
+	}
+	return now.Sub(e.sentAt)
+}
+
+func (e *retxEntry) writtenAt() time.Time {
+	if e.writeAt.IsZero() {
+		return e.sentAt
+	}
+	return e.writeAt
+}
+
+// asked starts the wait for the copy that is about to be sent.
+func (e *retxEntry) asked(now time.Time) {
+	e.lastTxAt = now
+	if e.retxCount < math.MaxUint8 {
+		e.retxCount++
+	}
 }
 
 // retxBackoffMaxShift caps per-entry backoff at threshold×2^this, bounding waste when the
@@ -195,10 +230,25 @@ type retxBuffer struct {
 	// onAckDelayTp gets each never-retransmitted ack delay with its transport, for per-leg
 	// estimates.
 	onAckDelayTp func(uuid.UUID, time.Duration)
+	// onAckDelayLeastTp gets the least delay that the ack of a retransmitted frame proves.
+	onAckDelayLeastTp func(uuid.UUID, time.Duration)
 	// heldByTp and ackedByTp count unacked and acked bytes per transport, for the send window.
 	// Nil is unknown.
 	heldByTp  map[uuid.UUID]int64
 	ackedByTp map[uuid.UUID]uint64
+	// owedByTp is what each transport has not proven to deliver. A transport keeps the order of
+	// its frames, so the ack of one proves the ones before it.
+	owedByTp map[uuid.UUID]*retxOwed
+}
+
+// retxOwedCopies bounds the times kept for a transport. The oldest ones count.
+const retxOwedCopies = 1024
+
+// retxOwed has the time up to which a transport has proven its frames, and the times of later
+// ones that were sent again. They may still wait in the socket.
+type retxOwed struct {
+	proven time.Time
+	copied []time.Time
 }
 
 func newRetxBuffer(capacity int) *retxBuffer {
@@ -207,6 +257,7 @@ func newRetxBuffer(capacity int) *retxBuffer {
 		capacity:  capacity,
 		heldByTp:  make(map[uuid.UUID]int64),
 		ackedByTp: make(map[uuid.UUID]uint64),
+		owedByTp:  make(map[uuid.UUID]*retxOwed),
 	}
 }
 
@@ -258,6 +309,56 @@ func (rb *retxBuffer) subHeld(tp uuid.UUID, n int) {
 func (rb *retxBuffer) acked(e *retxEntry) {
 	rb.subHeld(e.tpID, len(e.data))
 	rb.ackedByTp[e.tpID] += uint64(len(e.data))
+	if e.retxCount == 0 && len(e.tried) == 0 && !e.queued {
+		rb.owed(e.tpID).prove(e.writtenAt())
+	}
+}
+
+func (rb *retxBuffer) owed(tpID uuid.UUID) *retxOwed {
+	o := rb.owedByTp[tpID]
+	if o == nil {
+		o = new(retxOwed)
+		rb.owedByTp[tpID] = o
+	}
+	return o
+}
+
+func (o *retxOwed) prove(at time.Time) {
+	if at.After(o.proven) {
+		o.proven = at
+		o.copied = slices.DeleteFunc(o.copied, func(t time.Time) bool { return !t.After(at) })
+	}
+}
+
+// Owed is the age of the oldest frame that tpID has not proven to deliver, so the next one may
+// take that long as well.
+func (rb *retxBuffer) Owed(tpID uuid.UUID) (oldest time.Duration) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	o, now := rb.owedByTp[tpID], time.Now()
+	if o != nil && len(o.copied) > 0 {
+		oldest = now.Sub(slices.MinFunc(o.copied, time.Time.Compare))
+	}
+	for _, e := range rb.entries {
+		if e.tpID == tpID && (e.queued || o == nil || e.writtenAt().After(o.proven)) {
+			oldest = max(oldest, e.age(now))
+		}
+	}
+	return oldest
+}
+
+// OwedUntil is for the answer to a ping of that time, which waited in the same socket.
+func (rb *retxBuffer) OwedUntil(tpID uuid.UUID, at time.Time) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	rb.owed(tpID).prove(at)
+}
+
+// OwedForget is for a transport that left the group.
+func (rb *retxBuffer) OwedForget(tpID uuid.UUID) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	delete(rb.owedByTp, tpID)
 }
 
 // HeldBytes returns, for each transport id, the bytes still unacknowledged
@@ -298,7 +399,76 @@ func (rb *retxBuffer) SetTpID(seq uint32, tpID uuid.UUID) {
 		if e.tpID != uuid.Nil && !slices.Contains(e.tried, e.tpID) {
 			e.tried = append(e.tried, e.tpID)
 		}
-		e.tpID = tpID
+		// It was written there just now, or is queued again after this.
+		e.tpID, e.queued, e.writeAt = tpID, false, time.Now()
+	}
+}
+
+// Queued notes that the copy of seq on its transport waits in a send queue.
+func (rb *retxBuffer) Queued(seq uint32) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if e, ok := rb.entries[seq]; ok {
+		e.queued = true
+	}
+}
+
+// QueuedOn reports whether the latest copy of seq still waits in the send queue of tpID. An
+// acked frame, or one that another leg took over, does not.
+func (rb *retxBuffer) QueuedOn(seq uint32, tpID uuid.UUID) bool {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	e, ok := rb.entries[seq]
+	return ok && e.queued && e.tpID == tpID
+}
+
+// Written starts the wait for the ack of seq, now that tpID took the copy from its queue.
+func (rb *retxBuffer) Written(seq uint32, tpID uuid.UUID) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if e, ok := rb.entries[seq]; ok && e.tpID == tpID {
+		e.writeAt = time.Now()
+		e.queued, e.lastTxAt = false, e.writeAt
+	}
+}
+
+// Copied counts a retransmit given to tpID. Asking for one that was not sent yet adds nothing
+// to the wait.
+func (rb *retxBuffer) Copied(seq uint32, tpID uuid.UUID) {
+	rb.mu.Lock()
+	if e, ok := rb.entries[seq]; ok {
+		if o := rb.owed(e.tpID); !e.queued && e.writtenAt().After(o.proven) && len(o.copied) < retxOwedCopies {
+			o.copied = append(o.copied, e.writtenAt())
+		}
+		if e.copies < math.MaxUint8 {
+			e.copies++
+		}
+		e.writeAt = time.Now()
+		e.queued, e.retxCount, e.lastTxAt = false, e.copies, e.writeAt
+	}
+	rb.mu.Unlock()
+	rb.SetTpID(seq, tpID)
+}
+
+// RetxOverdue reports whether the latest copy of seq is older than it may get, and its age. wait
+// is the time for a first copy.
+func (rb *retxBuffer) RetxOverdue(seq uint32, now time.Time, wait time.Duration) (overdue bool, age time.Duration) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	e, ok := rb.entries[seq]
+	if !ok {
+		return false, 0
+	}
+	age = e.age(now)
+	return age >= e.overdueAfter(wait), age
+}
+
+// RetxAsked starts the wait for the next copy of seq.
+func (rb *retxBuffer) RetxAsked(seq uint32, now time.Time) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if e, ok := rb.entries[seq]; ok {
+		e.asked(now)
 	}
 }
 
@@ -378,7 +548,14 @@ func (rb *retxBuffer) ProcessSACKWith(lastContiguous uint32, words []uint64, thr
 	// sampleLeg feeds per-leg delays, only for newly acked frames, each timed from its own
 	// send.
 	sampleLeg := func(e *retxEntry, d time.Duration) {
-		if d <= 0 || rb.onAckDelayTp == nil || e.tpID == uuid.Nil {
+		if rb.onAckDelayTp == nil || e.tpID == uuid.Nil {
+			return
+		}
+		if e.retxCount != 0 && !e.queued && rb.onAckDelayLeastTp != nil {
+			// The ack is for this copy or for an earlier one, so this one takes at least that long.
+			rb.onAckDelayLeastTp(e.tpID, e.age(sampleNow))
+		}
+		if d <= 0 {
 			return
 		}
 		rb.onAckDelayTp(e.tpID, d)
@@ -413,14 +590,6 @@ func (rb *retxBuffer) ProcessSACKWith(lastContiguous uint32, words []uint64, thr
 					delete(rb.entries, checkSeq)
 				}
 			} else if e, ok := rb.entries[checkSeq]; ok {
-				ref := e.sentAt
-				if e.lastTxAt.After(ref) {
-					ref = e.lastTxAt
-				}
-				shift := e.retxCount
-				if shift > uint8(routersettings.RackRetxBackoffMaxShift.Int()) { //nolint:gosec
-					shift = uint8(routersettings.RackRetxBackoffMaxShift.Int()) //nolint:gosec
-				}
 				// Judge the hole against its own leg's delay, or an in-flight frame is duplicated. A later
 				// SACK or RACK catches it.
 				th := threshold
@@ -430,15 +599,12 @@ func (rb *retxBuffer) ProcessSACKWith(lastContiguous uint32, words []uint64, thr
 						legTh, th = t, t
 					}
 				}
-				age := now.Sub(ref)
+				age := e.age(now)
 				switch {
-				case age >= th<<shift:
+				case age >= e.overdueAfter(th):
 					retransmit = append(retransmit, checkSeq)
-					e.lastTxAt = now
-					if e.retxCount < math.MaxUint8 {
-						e.retxCount++
-					}
-				case legTh > threshold && age >= threshold<<shift:
+					e.asked(now)
+				case legTh > threshold && age >= e.overdueAfter(threshold):
 					// Overdue on the group's clock, young on its own leg's.
 					deferredYoung++
 				}

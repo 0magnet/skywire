@@ -167,7 +167,7 @@ func (m *routeMux) proactiveRetxSeqs(lastContiguous uint32, words []uint64, fast
 	for _, seq := range cand {
 		// Only retransmit seqs we still hold: a seq already purged from the retx
 		// buffer was acknowledged, so it is not the one blocking the frontier.
-		sentAt, tpID, held := m.retxBuf.SentInfo(seq)
+		_, tpID, held := m.retxBuf.SentInfo(seq)
 		if !held {
 			continue
 		}
@@ -188,15 +188,17 @@ func (m *routeMux) proactiveRetxSeqs(lastContiguous uint32, words []uint64, fast
 		if legAckTh > gapTh {
 			gapTh = legAckTh
 		}
-		if now.Sub(sentAt) < gapTh {
+		overdue, age := m.retxBuf.RetxOverdue(seq, now, gapTh)
+		if !overdue {
 			// Young on its own leg. Counted when the fastest-leg fallback would
 			// have nudged it, so retx_deferred_young covers both request paths.
-			if gapTh > fallbackTh && now.Sub(sentAt) >= fallbackTh {
+			if gapTh > fallbackTh && age >= fallbackTh {
 				m.retxDeferredYoung.Add(1)
 			}
 			continue
 		}
 		if m.holRetx.Due(seq, interval, now) {
+			m.retxBuf.RetxAsked(seq, now)
 			due = append(due, seq)
 		}
 	}

@@ -141,6 +141,7 @@ func (rg *RouteGroup) writeQueued(data []byte, tp *transport.ManagedTransport, r
 		leg.queue.release(reserved)
 		return 0, err
 	}
+	rg.mux.retxBuf.Queued(seq)
 	if leg.queue.push(legFrame{packet: packet, tp: tp, ruleID: rule.KeyRouteID(), seq: seq, room: reserved}) {
 		go rg.legSendLoop(leg)
 	}
@@ -177,13 +178,15 @@ func (rg *RouteGroup) legSendLoop(leg *muxLeg) {
 	}
 }
 
-// legSend writes one frame. Another leg takes it if this one fails, and only a group without
-// one fails the next Write.
+// legSend writes one frame, unless it was acked or another leg took it over meanwhile. Another
+// leg takes it if this one fails, and only a group without one fails the next Write.
 func (rg *RouteGroup) legSend(leg *muxLeg, f legFrame) {
-	if rg.isClosed() || rg.isRemoteClosed() {
+	if rg.isClosed() || rg.isRemoteClosed() || !rg.mux.retxBuf.QueuedOn(f.seq, tpEntryID(f.tp)) {
 		return
 	}
-	if err := rg.writePacket(context.Background(), f.tp, f.packet, f.ruleID); err != nil {
+	err := rg.writePacket(context.Background(), f.tp, f.packet, f.ruleID)
+	rg.mux.retxBuf.Written(f.seq, tpEntryID(f.tp))
+	if err != nil {
 		if !rg.resendOnAnotherLeg(f.tp, f.seq) {
 			rg.mux.queueErr.Store(&err)
 		}

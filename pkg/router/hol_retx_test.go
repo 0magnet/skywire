@@ -264,8 +264,11 @@ func TestProactiveRetxSeqs(t *testing.T) {
 		if again := m.proactiveRetxSeqs(last, words, 20, nil, now.Add(5*time.Millisecond)); again != nil {
 			t.Errorf("re-nudge inside interval must be nil, got %v", again)
 		}
-		// Past the interval -> due again.
-		later := m.proactiveRetxSeqs(last, words, 20, nil, now.Add(25*time.Millisecond))
+		// Past the interval, but the second copy gets twice the time of the first.
+		if again := m.proactiveRetxSeqs(last, words, 20, nil, now.Add(25*time.Millisecond)); again != nil {
+			t.Errorf("re-nudge before the copy is overdue must be nil, got %v", again)
+		}
+		later := m.proactiveRetxSeqs(last, words, 20, nil, now.Add(45*time.Millisecond))
 		if !equalSeqs(later, []uint32{101, 102, 103}) {
 			t.Errorf("re-nudge past interval got %v, want [101 102 103]", later)
 		}
