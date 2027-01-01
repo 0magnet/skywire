@@ -43,6 +43,9 @@ type LinkConfig struct {
 	// ReorderDelay is how late a reordered frame is. Zero means Delay
 	// (one extra propagation time), which reorders past roughly one BDP.
 	ReorderDelay time.Duration
+	// TCPThreshold makes the direction a TCP connection whose slow start ends at that many
+	// segments. Zero means no congestion window.
+	TCPThreshold int
 	// Seed seeds this direction's PRNG, so loss and reordering are reproducible.
 	Seed int64
 }
@@ -73,6 +76,7 @@ type link struct {
 	seq      uint64
 	arrivals inflightHeap
 	wake     chan struct{}
+	tcp      *tcpWindow // nil without TCPThreshold
 
 	cut atomic.Bool
 
@@ -100,6 +104,9 @@ func newLink(cfg LinkConfig, dst *inbox) *link {
 		dst:    dst,
 		wake:   make(chan struct{}, 1),
 		closed: make(chan struct{}),
+	}
+	if cfg.TCPThreshold > 0 {
+		l.tcp = newTCPWindow(cfg.TCPThreshold)
 	}
 	l.room = sync.NewCond(&l.mu)
 	go l.deliver()
@@ -310,6 +317,9 @@ func (l *link) send(b []byte, deadline time.Time) error {
 		service = time.Duration(float64(n) / float64(cfg.RateBps) * float64(time.Second))
 	}
 	departure := l.nextFree.Add(service)
+	if l.tcp != nil {
+		departure = l.tcp.depart(l.nextFree, n, cfg.RateBps, 2*cfg.Delay)
+	}
 	l.nextFree = departure
 	// Assign send order under the departure lock, to break arrival-time ties.
 	l.seq++

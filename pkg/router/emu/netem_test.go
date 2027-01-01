@@ -202,3 +202,22 @@ func TestPairPreservesOrderWithoutImpairment(t *testing.T) {
 		}
 	}
 }
+
+// TestTCPWindow checks the speed of a TCP direction: fast with a high slow start threshold,
+// linear growth with a low one, and a new slow start after an idle time.
+func TestTCPWindow(t *testing.T) {
+	const size, line, roundTrip = 8 << 20, 4 << 20, 145 * time.Millisecond
+	took := func(w *tcpWindow, at time.Time) time.Duration { return w.depart(at, size, line, roundTrip).Sub(at) }
+	start := time.Unix(1000, 0)
+	fast, slow := newTCPWindow(1000), newTCPWindow(70)
+	if d := took(fast, start); d < 2*time.Second || d > 3*time.Second {
+		t.Fatalf("high threshold: %v, the line alone needs 2 s", d)
+	}
+	if d := took(slow, start); d < 6*time.Second || d > 9*time.Second {
+		t.Fatalf("low threshold: %v, the live leg took 6 to 9 s", d)
+	}
+	again := start.Add(time.Minute)
+	if d := fast.depart(again, 64*1024, line, roundTrip).Sub(again); d < 2*roundTrip {
+		t.Fatalf("64 KB after an idle minute left in %v, the window did not start again", d)
+	}
+}
