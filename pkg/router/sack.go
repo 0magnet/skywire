@@ -381,11 +381,11 @@ func (rb *retxBuffer) AckedBytes(tp uuid.UUID) uint64 {
 	return rb.ackedByTp[tp]
 }
 
-// ackedByLeg copies the acked bytes of every transport.
-func (rb *retxBuffer) ackedByLeg() map[uuid.UUID]uint64 {
+// ackedByLeg copies the acked bytes of every transport, and the ones it has in flight.
+func (rb *retxBuffer) ackedByLeg() (acked map[uuid.UUID]uint64, held map[uuid.UUID]int64) {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
-	return maps.Clone(rb.ackedByTp)
+	return maps.Clone(rb.ackedByTp), maps.Clone(rb.heldByTp)
 }
 
 // SetTpID re-tags seq's last-send transport (a retransmit moved it). No-op for

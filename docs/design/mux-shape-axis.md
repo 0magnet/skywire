@@ -118,11 +118,17 @@ all of them, with the code that serves a tunnel without a policy
 (`pkg/router/unidir.go`). Small writes go over the leg with the lowest latency,
 and an upload that keeps its window full for 300 ms uses the others too. Legs with
 more than twice the latency are left out, and when none is near enough only the room
-of the first leg counts. The
+of the first leg counts. Once the first leg stays full for 2 s it is slow. Then each
+leg with a latency below the send-to-ack delay of the first one is used as well. The
 client keeps a short send queue for each leg (`pkg/router/leg_send_queue.go`),
 without a policy too. A leg with 64 KB that its connection has not taken is full,
 and the next frame goes to another leg. A retransmit uses the same queues, so the
-reader of the acks never waits for a slow leg. The window from the acks still counts
+reader of the acks never waits for a slow leg. A frame is sent again only when its last
+copy is overdue. That time starts when the copy is written to the connection. It is the
+send-to-ack delay of its leg times the reorder factor, and it doubles with each copy,
+up to eight times. The copy goes to the leg where it arrives first, which counts the
+oldest frame a leg has not proven to deliver. The acks of a download leave a leg on
+which an upload waits by the same measure. The window from the acks still counts
 beside the queue, because a TCP connection takes megabytes before its leg is full. It
 also measures what each leg gives the download
 (`pkg/router/leg_direction.go`). A download that gets slow moves when its leg

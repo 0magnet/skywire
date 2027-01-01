@@ -17,11 +17,11 @@ func TestLegUploadRateRecord(t *testing.T) {
 		for range 100 {
 			now += int64(50 * time.Millisecond)
 			acked += bytesPerAck
-			r.record(acked, now)
+			r.record(acked, 0, now)
 		}
 	}
 	for range 4 {
-		r.record(acked, now)
+		r.record(acked, 0, now)
 		now += int64(20 * time.Millisecond)
 	}
 	require.Zero(t, r.at)
@@ -42,4 +42,18 @@ func TestEmuUploadRates(t *testing.T) {
 	require.InDelta(t, 4*emuMB, legs[0].UploadBps, emuMB)
 	require.InDelta(t, emuMB, legs[1].UploadBps, emuMB/3)
 	require.Less(t, legs[0].UploadAgeMS, 5000.0)
+}
+
+// TestLegUploadRateSlow checks a leg that acks a frame now and then is known as slow. Unknown, it
+// would count like the best one and get the next upload too.
+func TestLegUploadRateSlow(t *testing.T) {
+	r, paused, now := &legUploadRate{}, &legUploadRate{}, int64(time.Hour)
+	for n := range uint64(40) {
+		r.record(n*32*1024, 64*1024, now)
+		paused.record(n*32*1024, 0, now)
+		now += int64(400 * time.Millisecond)
+	}
+	require.Zero(t, paused.at, "a pause after each frame tells nothing")
+	require.NotZero(t, r.at)
+	require.InDelta(t, 32*1024/0.4, r.bps, 8*1024)
 }

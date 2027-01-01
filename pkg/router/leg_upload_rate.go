@@ -14,6 +14,7 @@ import (
 // room, so a leg that was busy shows its own speed.
 type legUploadRate struct {
 	acked               uint64 // the count of the last look
+	owed                bool   // bytes waited for an ack then
 	burstAt, burstStart int64
 	burstBytes          uint64
 	steadyBytes         uint64
@@ -22,20 +23,21 @@ type legUploadRate struct {
 	at                  int64 // UnixNano, 0 for a leg of unknown speed
 }
 
-// record takes the bytes acked until now. As for downloads, the start of a burst is left out.
-func (r *legUploadRate) record(acked uint64, now int64) {
-	n := byteDelta(acked, r.acked)
-	r.acked = acked
-	if n == 0 {
-		return
-	}
+// record takes the bytes acked until now, and the ones that wait for an ack. As for downloads, the
+// start of a burst is left out. A leg that owed bytes all the time had no pause, it is slow.
+func (r *legUploadRate) record(acked uint64, held int64, now int64) {
+	n, owed := byteDelta(acked, r.acked), r.owed
+	r.acked, r.owed = acked, held > 0
 	gap := now - r.burstAt
-	r.burstAt = now
-	if gap > int64(legBurstGap) {
-		r.burstStart, r.burstBytes = now, n
+	if gap > int64(legBurstGap) && !owed && (n > 0 || held > 0) {
+		r.burstAt, r.burstStart, r.burstBytes = now, now, n
 		r.steadyBytes, r.steadyNanos = 0, 0
 		return
 	}
+	if n == 0 {
+		return
+	}
+	r.burstAt = now
 	r.burstBytes += n
 	if r.burstBytes <= legBurstRampBytes && now-r.burstStart <= int64(legBurstRampTime) {
 		return
@@ -61,7 +63,7 @@ type legUploadRates struct {
 
 // uploadRatesNote reads what the peer acked. Call it after each ack.
 func (m *routeMux) uploadRatesNote(now int64) {
-	acked := m.retxBuf.ackedByLeg()
+	acked, held := m.retxBuf.ackedByLeg()
 	u := &m.uploadRates
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -74,7 +76,7 @@ func (m *routeMux) uploadRatesNote(now int64) {
 			r = &legUploadRate{}
 			u.byLeg[id] = r
 		}
-		r.record(bytes, now)
+		r.record(bytes, held[id], now)
 	}
 	for id := range u.byLeg {
 		if _, known := acked[id]; !known {
