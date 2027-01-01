@@ -62,8 +62,8 @@ type Spec struct {
 	Fallback                string
 	Distribution            string
 	RotationIntervalSeconds int
-	// SessionShape is k tunnels of n legs ("4x3") for an app with a tunnel pool. With two one leg
-	// carries both directions, from three on each has its own. The rest are spares.
+	// SessionShape is k tunnels of n legs ("4x2") for an app with a tunnel pool. Each direction
+	// rides the leg that measures faster, and the remaining legs are spares.
 	SessionShape string
 }
 
@@ -208,9 +208,9 @@ func decideCoupled(ctx Context) Spec {
 	return Spec{}
 }
 
-// adaptiveSessionShape is four tunnels, each with a leg per direction and one warm spare.
+// adaptiveSessionShape is four tunnels, each with one carrying leg and one warm spare.
 // Striping one stream over two legs halved its speed in the 2026-12-30 comparison.
-const adaptiveSessionShape = "4x3"
+const adaptiveSessionShape = "4x2"
 
 // decideAdaptive keeps one leg carrying and one warm spare for every app but chat. An app
 // with a tunnel pool gets adaptiveSessionShape instead.

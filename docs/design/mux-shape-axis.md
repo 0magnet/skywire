@@ -110,11 +110,15 @@ What happens to the existing knobs:
 Nothing is removed. An operator who never touches `mux.shape` sees no change.
 
 Since 2026-12-30 a routing policy can name a shape too, in the `session_shape`
-of its decision. `preset:adaptive`, the default policy, asks for `4x3`. An
+of its decision. `preset:adaptive`, the default policy, asks for `4x2`. An
 explicit `mux.shape` wins over it, and `auto` means the policy's shape if there
-is one. Under a policy shape of two legs one leg carries both directions. From three
-legs on the upload and the download have one leg each. The remaining legs are
-spares. The status reports both as an explicit shape, with the source
+is one. Under a policy shape one leg of a tunnel is active and the others are
+spares. The client measures what each leg gives the upload and the download, and
+places each direction on the faster leg (`pkg/router/leg_direction.go`). Both on
+one leg is two-way flow. An upload moves alone, because the exit takes it on a
+spare leg too. A download moves when its leg goes back to the pool, because the
+exit always sends on its first leg. The mux events are `upload_moved` and
+`download_moved`. The status reports both as an explicit shape, with the source
 `mux.shape`, because clients read that word.
 
 ## 4. Observability
