@@ -297,8 +297,8 @@ func TestAdaptiveDecides(t *testing.T) {
 	if spec.Mux != 2 {
 		t.Errorf("Mux = %d, want 2 (one active leg and one warm spare)", spec.Mux)
 	}
-	if spec.SessionShape != "4x2" {
-		t.Errorf("SessionShape = %q, want 4x2", spec.SessionShape)
+	if spec.SessionShape != "4x3" {
+		t.Errorf("SessionShape = %q, want 4x3", spec.SessionShape)
 	}
 	if spec.ForwardMux != 0 {
 		t.Errorf("ForwardMux = %d, want 0 (symmetric Mux drives adaptive)", spec.ForwardMux)

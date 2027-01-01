@@ -110,9 +110,10 @@ What happens to the existing knobs:
 Nothing is removed. An operator who never touches `mux.shape` sees no change.
 
 Since 2026-12-30 a routing policy can name a shape too, in the `session_shape`
-of its decision. `preset:adaptive`, the default policy, asks for `4x2`. An
+of its decision. `preset:adaptive`, the default policy, asks for `4x3`. An
 explicit `mux.shape` wins over it, and `auto` means the policy's shape if there
-is one. Under a policy shape only one leg of a tunnel sends, and the others are
+is one. Under a policy shape of two legs one leg carries both directions. From three
+legs on the upload and the download have one leg each. The remaining legs are
 spares. The status reports both as an explicit shape, with the source
 `mux.shape`, because clients read that word.
 

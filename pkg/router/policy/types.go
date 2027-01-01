@@ -91,8 +91,8 @@ type RouteSpec struct {
 	// RotationIntervalSeconds, when > 0, runs on_tick every N seconds. It is fixed at dial time.
 	RotationIntervalSeconds int
 
-	// SessionShape is k tunnels of n legs ("4x2") for an app with a tunnel pool, one carrying leg
-	// per tunnel. It replaces Mux and on_tick there, and mux.shape overrides it.
+	// SessionShape is k tunnels of n legs ("4x3") for an app with a tunnel pool, with a leg per
+	// direction from three legs on. It replaces Mux and on_tick there, and mux.shape overrides it.
 	SessionShape string
 }
 

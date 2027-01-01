@@ -19,9 +19,9 @@ func TestDecide_ShapePresets(t *testing.T) {
 		{"latency-adaptive", Context{App: "vpn-client"}, Spec{Mux: 5, MinHops: 2, RotationIntervalSeconds: 30, Distribution: "auto"}},
 		{"elastic-mux", Context{App: "skynet-client"}, Spec{Mux: 2, MinHops: 2, RotationIntervalSeconds: 20, Distribution: "auto"}},
 		{"probe-and-prune", Context{App: "skynet-client"}, Spec{Mux: 3, MinHops: 2, RotationIntervalSeconds: 30, Distribution: "auto"}},
-		{"adaptive", Context{App: "vpn-client"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x2"}},
+		{"adaptive", Context{App: "vpn-client"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x3"}},
 		{"adaptive/chat", Context{App: "skychat"}, Spec{Mux: 1}},
-		{"adaptive/custom-session", Context{App: "g8"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x2"}},
+		{"adaptive/custom-session", Context{App: "g8"}, Spec{Mux: AdaptRevActive() + AdaptStandbyMax(), RotationIntervalSeconds: 20, SessionShape: "4x3"}},
 		{"ledbat", Context{App: "skysocks-client"}, Spec{Mux: 3, MinHops: 2, RotationIntervalSeconds: 20, Distribution: "auto"}},
 		{"ledbat/chat", Context{App: "skychat"}, Spec{Mux: 1}},
 	}
@@ -75,7 +75,7 @@ func TestDecide_Adaptive(t *testing.T) {
 		t.Fatalf("adaptive should seed the most transport-diverse route (b); got %+v", got.Chosen)
 	}
 	if got.Mux != AdaptRevActive()+AdaptStandbyMax() || got.ForwardMux != 0 || got.ReverseMux != 0 ||
-		got.RotationIntervalSeconds != 20 || got.Distribution != "" || got.SessionShape != "4x2" ||
+		got.RotationIntervalSeconds != 20 || got.Distribution != "" || got.SessionShape != "4x3" ||
 		got.MinHops != 0 {
 		t.Errorf("adaptive seed shape changed: %+v", got)
 	}
