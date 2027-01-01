@@ -150,3 +150,12 @@ func TestPromoteClockFollowsTheActiveTunnel(t *testing.T) {
 	_, held = c.notePromoteCandidate(other, now.Add(setTunnelPromoteHold()))
 	require.False(t, held, "another active tunnel starts its own hold")
 }
+
+// TestPickLoneIndexCountsTheRoundTrips checks that a far tunnel must be much faster, since a
+// download crosses the tunnel three times before its first byte.
+func TestPickLoneIndexCountsTheRoundTrips(t *testing.T) {
+	rtts := []float64{152, 184}
+	require.Equal(t, 0, pickLoneIndex([]int{0, 0}, rtts, []float64{4 * testMB, 5 * testMB}))
+	require.Equal(t, 1, pickLoneIndex([]int{0, 0}, rtts, []float64{2 * testMB, 5 * testMB}))
+	require.Equal(t, 1, pickLoneIndex([]int{1, 0}, rtts, []float64{4 * testMB, 5 * testMB}), "the next one goes beside it")
+}

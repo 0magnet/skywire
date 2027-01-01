@@ -27,6 +27,8 @@ const (
 	lineRateUntriedShare = 1.0 / 4
 	// lonePickBytes is the transfer a lone stream is assumed to be when it is placed.
 	lonePickBytes = 512 << 10
+	// lonePickRoundTrips is what an HTTPS download waits for: the target, TLS and the request.
+	lonePickRoundTrips = 3
 )
 
 // lineRate is one tunnel's estimate. tunnelMeter.mu guards it.
@@ -116,14 +118,14 @@ func pickLoneIndex(counts []int, rtts, rates []float64) int {
 		if n < 0 || rtts[i] <= 0 {
 			continue
 		}
-		// The streams of a tunnel share its speed, but each waits for only one round trip.
+		// The streams of a tunnel share its speed, but not its round trips.
 		ms := rtts[i] * float64(n+1)
 		if best > 0 {
 			rate := rates[i]
 			if rate <= 0 {
 				rate = lineRateUntriedShare * best * near / rtts[i]
 			}
-			ms = rtts[i] + lonePickBytes/rate*1000*float64(n+1)
+			ms = lonePickRoundTrips*rtts[i] + lonePickBytes/rate*1000*float64(n+1)
 		}
 		if ms < bestMs || (ms == bestMs && n < bestN) {
 			idx, bestMs, bestN = i, ms, n
