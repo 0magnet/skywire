@@ -37,7 +37,7 @@ func classDownloads(t *testing.T, rig *emuRig, count int) (multihop, direct floa
 		x := rig.Transfer(emuDown, 10*emuMB, emuTimeout)
 		require.True(t, x.HashOK)
 		t.Logf("%.2f MB/s", 10/x.Elapsed.Seconds())
-		time.Sleep(1200 * time.Millisecond)
+		time.Sleep(2200 * time.Millisecond) // an idle second and a whole tick, so a move is done
 	}
 	after := rig.legSentBytes(rig.B)
 	multihop, direct = float64(after[0]-before[0])/emuMB, float64(after[1]-before[1])/emuMB
