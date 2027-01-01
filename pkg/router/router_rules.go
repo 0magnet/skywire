@@ -164,23 +164,12 @@ func (r *router) NoteTunnelEvent(localPort routing.Port, event, reason, role str
 	if localPort == 0 || event == "" {
 		return false
 	}
-	r.mx.Lock()
-	var rg *RouteGroup
-	for desc, nrg := range r.rgsNs {
-		if nrg == nil || nrg.rg == nil {
-			continue
-		}
-		if desc.SrcPort() == localPort || desc.DstPort() == localPort {
-			rg = nrg.rg
-			break
-		}
-	}
-	r.mx.Unlock()
-	if rg == nil {
+	_, nrg, ok := r.tunnelGroupByLocalPort(localPort)
+	if !ok {
 		return false
 	}
-	rg.SetTunnelRole(role)
-	rg.noteTunnelEvent(event, reason)
+	nrg.rg.SetTunnelRole(role)
+	nrg.rg.noteTunnelEvent(event, reason)
 	return true
 }
 

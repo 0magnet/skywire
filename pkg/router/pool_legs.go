@@ -328,13 +328,13 @@ func planSource(source string) string {
 	return source
 }
 
-// tunnelGroupByLocalPort finds the group dialed from localPort. It tries DstPort first,
-// since SrcPort is shared by all tunnels of a client.
+// tunnelGroupByLocalPort finds the tunnel dialed from localPort, by DstPort first, as all tunnels
+// share SrcPort. A leg reserve is skipped, as it has the port of the tunnel it was split from.
 func (r *router) tunnelGroupByLocalPort(localPort routing.Port) (routing.RouteDescriptor, *NoiseRouteGroup, bool) {
 	r.mx.Lock()
 	defer r.mx.Unlock()
 	for desc, nrg := range r.rgsNs {
-		if nrg == nil || nrg.rg == nil {
+		if nrg == nil || nrg.rg == nil || nrg.rg.legReserve {
 			continue
 		}
 		if desc.DstPort() == localPort {
@@ -342,7 +342,7 @@ func (r *router) tunnelGroupByLocalPort(localPort routing.Port) (routing.RouteDe
 		}
 	}
 	for desc, nrg := range r.rgsNs {
-		if nrg == nil || nrg.rg == nil {
+		if nrg == nil || nrg.rg == nil || nrg.rg.legReserve {
 			continue
 		}
 		if desc.SrcPort() == localPort {

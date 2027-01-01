@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/routing"
 )
 
 // The app names a tunnel by its local port and the router records the event with its route.
@@ -75,3 +78,27 @@ const (
 	TunnelRoleActiveLabel  = "active"
 	TunnelRoleStandbyLabel = "standby"
 )
+
+// A leg reserve has the local port of the tunnel it was split from, and is not the tunnel.
+func TestNoteTunnelEvent_NeverLabelsALegReserve(t *testing.T) {
+	r := newLegTestRouter(t)
+	rg, desc := r.setupInitializingPrimary(t)
+	rg.SetTunnelRole(TunnelRoleStandbyLabel)
+	ports := desc.DstPort()
+	reserves := make([]*RouteGroup, 8) // several, as the map order is random
+	for i := range reserves {
+		d := routing.NewRouteDescriptor(desc.SrcPK(), desc.DstPK(), routing.Port(37000+i), ports) //nolint:gosec
+		reserves[i] = NewRouteGroup(DefaultRouteGroupConfig(), r.rt, d, logging.NewMasterLogger())
+		reserves[i].legReserve = true
+		reserves[i].SetTunnelRole(TunnelRoleStandbyLabel)
+		r.rgsNs[d] = &NoiseRouteGroup{rg: reserves[i]}
+	}
+	require.False(t, r.NoteTunnelEvent(ports, MuxEventTunnelPromoted, "test", TunnelRoleActiveLabel),
+		"the tunnel is gone and only its reserves are left")
+	r.rgsNs[desc] = &NoiseRouteGroup{rg: rg}
+	require.True(t, r.NoteTunnelEvent(ports, MuxEventTunnelPromoted, "test", TunnelRoleActiveLabel))
+	require.Equal(t, TunnelRoleActiveLabel, rg.TunnelRole())
+	for _, reserve := range reserves {
+		require.Equal(t, TunnelRoleStandbyLabel, reserve.TunnelRole())
+	}
+}
