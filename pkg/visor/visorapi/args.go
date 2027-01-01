@@ -374,6 +374,8 @@ type MuxLegInfo struct {
 	GoodputDownBps float64 `json:"goodput_down_bps,omitempty"`
 	Alive          bool    `json:"alive"`
 	Standby        bool    `json:"standby"`
+	// Download marks the leg this client asked the exit to send downloads on.
+	Download bool `json:"download,omitempty"`
 	// Hops is the leg's full forward route (every hop to the destination),
 	// with full PKs and per-hop transport type + latency where known.
 	Hops []MuxHopInfo `json:"hops,omitempty"`

@@ -85,6 +85,7 @@ type Leg struct {
 	GoodputDownBps float64
 	Alive          bool
 	Standby        bool
+	Download       bool // the exit was asked to send downloads on this leg
 	// Source names where a leg that is not this group's own dial came from:
 	// a leg the standby-pool arbiter took ("standby :4, re-homed in place").
 	// Empty for an ordinary dialed leg.

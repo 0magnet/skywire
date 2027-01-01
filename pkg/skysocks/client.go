@@ -54,6 +54,8 @@ type Client struct {
 	// recvStamp maps each tunnel to its meter of bytes and capacity. Arriving bytes count as
 	// liveness, as pongs queue behind bulk data. Guarded by sessionsMu.
 	recvStamp map[*yamux.Session]*tunnelMeter
+	// pathRates is the line rate by first transport, see pathRateSwitch. Guarded by sessionsMu.
+	pathRates map[string]lineRate
 	listener  net.Listener
 	once      sync.Once
 	closeC    chan struct{}

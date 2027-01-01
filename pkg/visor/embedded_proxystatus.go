@@ -459,6 +459,7 @@ func proxyLegFrom(leg visorapi.MuxLegInfo, throughput func(string) float64) prox
 		GoodputDownBps: leg.GoodputDownBps,
 		Alive:          leg.Alive,
 		Standby:        leg.Standby,
+		Download:       leg.Download,
 		Hops:           proxyHopsFrom(leg.Hops, throughput),
 	}
 }

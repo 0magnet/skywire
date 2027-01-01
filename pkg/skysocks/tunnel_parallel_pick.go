@@ -30,12 +30,12 @@ type tunnelPath struct {
 	received  map[string]uint64
 }
 
-// tunnelPathNext reads the path from a snapshot of the tunnel. The exit sends on a multihop
-// leg when there is one, so that is the path until a leg shows otherwise.
+// tunnelPathNext reads the path from a snapshot of the tunnel: the leg the exit was asked for,
+// else a multihop leg until another one shows that it carries.
 func tunnelPathNext(before tunnelPath, t proxystatus.Tunnel) tunnelPath {
 	next := tunnelPath{received: make(map[string]uint64, len(t.Legs))}
 	most, kept, first := uint64(0), false, ""
-	multihop := ""
+	multihop, asked := "", ""
 	for _, leg := range t.Legs {
 		if !leg.Alive || leg.TransportID == "" {
 			continue
@@ -43,6 +43,9 @@ func tunnelPathNext(before tunnelPath, t proxystatus.Tunnel) tunnelPath {
 		next.received[leg.TransportID] = leg.RecvBytes
 		if first == "" {
 			first = leg.TransportID
+		}
+		if leg.Download {
+			asked = leg.TransportID
 		}
 		if multihop == "" && !leg.Direct {
 			multihop = leg.TransportID
@@ -53,6 +56,8 @@ func tunnelPathNext(before tunnelPath, t proxystatus.Tunnel) tunnelPath {
 		}
 	}
 	switch {
+	case asked != "":
+		next.transport = asked
 	case next.transport != "":
 	case kept:
 		next.transport = before.transport
@@ -74,10 +79,13 @@ func (c *Client) applyTunnelPaths(snap proxystatus.Snapshot) {
 	}
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
+	now := time.Now()
 	for _, m := range c.recvStamp {
 		if t, known := tunnels[m.port]; known {
 			m.mu.Lock()
-			m.path = tunnelPathNext(m.path, t)
+			next := tunnelPathNext(m.path, t)
+			c.pathRateSwitch(m, next.transport, now)
+			m.path = next
 			m.mu.Unlock()
 		}
 	}
@@ -141,4 +149,23 @@ func pickParallelIndex(counts []int, rtts, rates []float64, paths []string, carr
 		}
 	}
 	return idx
+}
+
+// pathRateSwitch keeps the line rate of the path that m leaves, and gives m what the next one
+// has shown to any tunnel. The caller holds sessionsMu and m.mu.
+func (c *Client) pathRateSwitch(m *tunnelMeter, next string, now time.Time) {
+	if c.pathRates == nil {
+		c.pathRates = map[string]lineRate{}
+	}
+	for path, rate := range c.pathRates {
+		if now.Sub(rate.at) > lineRateFresh {
+			delete(c.pathRates, path)
+		}
+	}
+	if was := m.path.transport; was != "" && m.line.at.After(c.pathRates[was].at) {
+		c.pathRates[was] = m.line
+	}
+	if rate, known := c.pathRates[next]; known && next != m.path.transport {
+		m.line.bps, m.line.at, m.line.steadyAt, m.line.run = rate.bps, rate.at, rate.steadyAt, 0
+	}
 }

@@ -144,3 +144,35 @@ func TestTunnelPathNext(t *testing.T) {
 	p = tunnelPathNext(p, proxystatus.Tunnel{Legs: legs(0, 1<<20).Legs[1:]})
 	require.Equal(t, "multihop", p.transport, "the leg is gone")
 }
+
+// TestPickParallelSlowPath uses the round trips and rates of the live session of 2027-01-01
+// after the uploads, in which one tunnel had moved to a path of 1.5 MB/s.
+func TestPickParallelSlowPath(t *testing.T) {
+	rtts, own := []float64{134, 143, 200, 200}, []string{"a", "b", "c", "d"}
+	for _, best := range []float64{6, 8, 10} {
+		placed := parallelPlaced(4, rtts, []float64{best * testMB, 1.5 * testMB, 5 * testMB, 5 * testMB}, own)
+		require.Zero(t, placed[1], "best %v, %v", best, placed)
+		require.Equal(t, []int{2, 0}, parallelPlaced(2, rtts[:2], []float64{best * testMB, 1.5 * testMB}, own[:2]))
+	}
+}
+
+// TestTunnelPathRate checks a tunnel gets the rate that its next path has shown, and its old
+// one when it returns.
+func TestTunnelPathRate(t *testing.T) {
+	c, meters := parallelSession(t, []float64{134, 143}, []float64{6 * testMB, 5 * testMB})
+	legs := func(port uint16, asked string) proxystatus.Tunnel {
+		return proxystatus.Tunnel{LocalPort: port, Legs: []proxystatus.Leg{
+			{TransportID: "multihop", Alive: true, Download: asked == "multihop"},
+			{TransportID: "fast", Direct: true, Alive: true, Download: asked == "fast"}}}
+	}
+	meters[0].port, meters[1].port = 1, 2
+	apply := func(second string) float64 {
+		c.applyTunnelPaths(proxystatus.Snapshot{Tunnels: []proxystatus.Tunnel{legs(1, "fast"), legs(2, second)}})
+		return meters[1].lineRateBps(time.Now())
+	}
+	require.InDelta(t, 5*testMB, apply("multihop"), 1)
+	require.InDelta(t, 5*testMB, apply("multihop"), 1)
+	require.InDelta(t, 6*testMB, apply("fast"), 1)
+	require.Equal(t, "fast", meters[1].path.transport)
+	require.InDelta(t, 5*testMB, apply("multihop"), 1)
+}
