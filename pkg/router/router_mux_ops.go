@@ -508,16 +508,7 @@ func (r *router) RemoveMuxRouteByTransport(desc routing.RouteDescriptor, tpID uu
 	// Tell the far end to retire the leg (CloseLegRetired), or it keeps striping onto it.
 	// Fire-and-forget so it never blocks under rg.mu.
 	if rg.legs[idx].fwd != nil && rg.legs[idx].tp != nil {
-		retireTp := rg.legs[idx].tp
-		retireRule := rg.legs[idx].fwd
-		retire := routing.MakeClosePacket(retireRule.NextRouteID(), routing.CloseLegRetired)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), closeRoutineTimeout)
-			defer cancel()
-			if err := rg.writePacket(ctx, retireTp, retire, retireRule.KeyRouteID()); err != nil {
-				rg.logger.WithError(err).Debugf("leg-retire signal to remote failed for tp %s", tpID)
-			}
-		}()
+		rg.retireLegOnPeer(rg.legs[idx].tp, rg.legs[idx].fwd)
 	}
 
 	// Collect rule IDs to delete

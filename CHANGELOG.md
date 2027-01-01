@@ -27,6 +27,8 @@ that turn out to be fast.
   each, and it sets up one spare instead of up to 512.
 - Under the adaptive policy an upload through the proxy uses all routes of its tunnel, and a download
   uses the one of them that measured faster for downloads. An upload does not change that.
+- An upload through the proxy over two routes no longer waits for the slow one while the other has
+  room. This applies with and without a policy.
 - The proxy client spreads downloads that run at the same time over tunnels that do not share a route.
 - The built-in routing policies run as Go code. WebAssembly is only used for policy files of your own.
 - "Load wallet" of the Skycoin wallet is now called "Restore from seed".

@@ -598,13 +598,18 @@ func (rg *RouteGroup) dropLegs(want []uuid.UUID) {
 }
 
 // retireLegOnPeer tells the far endpoint to drop one leg and keep the group.
-// It writes off the caller's goroutine, which may hold rg.mu.
+// It writes off the caller's goroutine, after the frames that the leg still has.
 func (rg *RouteGroup) retireLegOnPeer(tp *transport.ManagedTransport, fwd routing.Rule) {
 	retire := routing.MakeClosePacket(fwd.NextRouteID(), routing.CloseLegRetired)
 	keyID := fwd.KeyRouteID()
+	drained := rg.legQueueDrained(tp)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), closeRoutineTimeout)
 		defer cancel()
+		select {
+		case <-drained:
+		case <-ctx.Done(): // the leg is stuck, and the write below says so
+		}
 		if err := rg.writePacket(ctx, tp, retire, keyID); err != nil && rg.logger != nil {
 			rg.logger.WithError(err).Debugf("leg-retire signal to remote failed for tp %s", tp.Entry.ID)
 		}

@@ -100,6 +100,9 @@ type ecfLegState struct {
 	// acked once, so 0 means nothing delivered. The schedulers do not read them.
 	delivBps   float64
 	delivKnown bool
+	// queueFull means a write blocks on the leg, so it takes no more frames. Like
+	// inflightBytes it is carried across refreshes.
+	queueFull bool
 }
 
 // transportSelector picks transports weighted by latency, so faster ones get more packets.
@@ -238,7 +241,7 @@ func (ts *transportSelector) SetECFState(states []ecfLegState) {
 	copy(ns, states)
 	for i := range ns {
 		if i < len(ts.ecfLegs) {
-			ns[i].inflightBytes = ts.ecfLegs[i].inflightBytes
+			ns[i].inflightBytes, ns[i].queueFull = ts.ecfLegs[i].inflightBytes, ts.ecfLegs[i].queueFull
 		}
 	}
 	ts.ecfLegs = ns
@@ -809,6 +812,9 @@ func ecfPick(legs []ecfLegState, waiting bool, waitOut *bool) int {
 // ecfSaturated reports whether a leg has a full window of undelivered bytes. An unmeasured
 // leg is bounded only by the probe budget below, so it gets measured.
 func ecfSaturated(l ecfLegState) bool {
+	if l.queueFull {
+		return true
+	}
 	// A leg with RTT far above its baseline is queueing, so treat it as full. This must come
 	// before the cwnd check, since cwnd grows with RTT.
 	if l.rttMinMs > 0 && l.rttMs > routersettings.EcfCongestRttFactor.Ratio()*l.rttMinMs {
@@ -866,6 +872,15 @@ func (ts *transportSelector) SetInflight(bytes []int64) {
 		if i < len(ts.ecfLegs) {
 			ts.ecfLegs[i].inflightBytes = float64(bytes[i])
 		}
+	}
+	ts.mu.Unlock()
+}
+
+// SetQueueFull notes which legs hold as many unwritten frames as they may.
+func (ts *transportSelector) SetQueueFull(full []bool) {
+	ts.mu.Lock()
+	for i := range min(len(full), len(ts.ecfLegs)) {
+		ts.ecfLegs[i].queueFull = full[i]
 	}
 	ts.mu.Unlock()
 }

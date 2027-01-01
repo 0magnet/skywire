@@ -117,7 +117,11 @@ spares for the download, which the exit sends. The client sends an upload over
 all of them, with the code that serves a tunnel without a policy
 (`pkg/router/unidir.go`). Small writes go over the leg with the lowest latency,
 and an upload that keeps its window full for 300 ms uses the others too. The
-client also measures what each leg gives the download
+client keeps a short send queue for each leg (`pkg/router/leg_send_queue.go`),
+without a policy too. A leg with 64 KB that its connection has not taken is full,
+and the next frame goes to another leg. A retransmit uses the same queues, so the
+reader of the acks never waits for a slow leg. It
+also measures what each leg gives the download
 (`pkg/router/leg_direction.go`). A download that gets slow moves when its leg
 goes back to the pool, because the exit always sends on its first leg of a class.
 

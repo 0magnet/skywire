@@ -386,6 +386,7 @@ func (m *routeMux) feedInflight(legs []groupLeg) {
 		}
 	}
 	m.tpSelector.SetInflight(m.retxBuf.HeldBytes(ids))
+	m.tpSelector.SetQueueFull(m.legQueuesFull(len(legs)))
 }
 
 // signalWindow wakes a writer in waitSendWindow, coalescing wake-ups.

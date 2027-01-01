@@ -567,17 +567,36 @@ func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 			rg.mux.waitSendWindow(legsSnap, rg.closed)
 		}
 		rg.mu.Lock()
+		if rg.mux != nil {
+			if failed := rg.mux.queueErr.Swap(nil); failed != nil {
+				rg.mu.Unlock()
+				return n, *failed
+			}
+		}
 		chunk := len(p) - n
 		if maxChunk := rg.maxWritePayload(); chunk > maxChunk {
 			chunk = maxChunk
 		}
 		tp, rule, leg, err := rg.nextTransport(p[n : n+chunk])
+		legs := len(rg.legs)
 		rg.mu.Unlock()
 		if err != nil {
 			return n, err
 		}
 
-		written, err := rg.write(p[n:n+chunk], tp, rule, leg)
+		var written int
+		if rg.legSendQueued(leg, legs) {
+			// A frame that the peer waits for goes first.
+			if rg.mux.retransmits.waiting() || !leg.queue.reserve(chunk) {
+				if err := rg.legRoomWait(rg.writeDeadline.Wait()); err != nil {
+					return n, err
+				}
+				continue
+			}
+			written, err = rg.writeQueued(p[n:n+chunk], tp, rule, leg, chunk)
+		} else {
+			written, err = rg.write(p[n:n+chunk], tp, rule, leg)
+		}
 		n += written
 		if err != nil {
 			return n, err

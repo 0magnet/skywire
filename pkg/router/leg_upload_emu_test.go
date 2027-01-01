@@ -88,7 +88,7 @@ func TestEmuUploadLikeNone(t *testing.T) {
 			none, noneSent := uploadSpeed(t, uploadRig(t, false, multihop, direct), tc.count, tc.beside)
 			adaptive, sent := uploadSpeed(t, uploadRig(t, true, multihop, direct), tc.count, tc.beside)
 			t.Logf("none %.2f MB/s %v, adaptive %.2f MB/s %v", none, noneSent, adaptive, sent)
-			require.Greater(t, adaptive, 0.5*none)
+			require.Greater(t, adaptive, 0.7*none)
 		})
 	}
 }

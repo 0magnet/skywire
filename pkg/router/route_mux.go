@@ -61,6 +61,7 @@ const (
 // across a removal or a primary swap, which an index does not.
 type muxLeg struct {
 	legCounters
+	queue legSendQueue // the frames of an upload, see leg_send_queue.go
 	// id is the leg's first-hop transport ID, uuid.Nil when the mux was not told.
 	id uuid.UUID
 	// ready is set once the peer is known to have the leg's rule. Leg 0 is
@@ -178,7 +179,11 @@ type routeMux struct {
 
 	// windowCh wakes a writer in waitSendWindow when a SACK may free window. The counters track
 	// waits and timeouts.
-	windowCh           chan struct{}
+	windowCh chan struct{}
+	// queueErr is a failed write that no leg could take over. The next Write returns it.
+	queueErr atomic.Pointer[error]
+	// retransmits wait for room on a leg (leg_send_retx.go).
+	retransmits        legRetransmits
 	sendWindowWaits    atomic.Uint64
 	sendWindowTimeouts atomic.Uint64
 

@@ -66,6 +66,7 @@ func (rg *RouteGroup) close(code routing.CloseCode) error {
 	}
 
 	if closeInitiator {
+		rg.legQueuesDrain(closeRoutineTimeout)
 		rg.broadcastClosePackets(code, legs)
 	} else {
 		// This runs on the packet loop of the whole visor, which must not wait

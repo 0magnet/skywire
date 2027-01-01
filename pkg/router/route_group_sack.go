@@ -129,6 +129,9 @@ func mergeSeqs(a, b []uint32) []uint32 {
 // resendSeqs resends held sequences on the fastest non-standby leg, skipping purged ones.
 // It returns the transport selection error when no leg is available.
 func (rg *RouteGroup) resendSeqs(seqs []uint32) error {
+	if rg.retxQueued(seqs) {
+		return nil
+	}
 	for _, seq := range seqs {
 		data := rg.mux.getRetxPayload(seq)
 		if data == nil {
