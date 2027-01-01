@@ -126,6 +126,20 @@ direct transport, because only uploads ride it. An upload starts on the direct
 leg and leaves it when it measures slow. All tunnels of a session use one record
 of the speeds. A dial with a hop floor above 1 gets no direct leg.
 
+An upload fills its first leg, and what that leg has no room for goes to the
+best other leg, spares included (`pkg/router/leg_direction_overflow.go`). A
+frame overflows only if it arrives no later than behind the queue of the first
+leg, because the exit delivers in order. So both legs are measured while the
+upload runs, and the one that is at least 1.25 times as fast becomes the first.
+Two legs that together are slower than the first one alone stop sharing for a
+minute or more. The mux events are `forward_confined` and `forward_fanout`. A
+frame that is sent again takes the other leg. Frames that are overdue on a leg
+mark it as slow at once, and what it still holds goes out again on the other leg.
+
+Downloads are spread by the app (`pkg/skysocks/tunnel_parallel_pick.go`). One
+that starts beside another counts as 4 MiB at half the best peak rate, and
+tunnels whose downloads ride one first transport count as one busy path.
+
 The status reports a policy shape as an explicit one, with the source
 `mux.shape`, because clients read that word.
 
