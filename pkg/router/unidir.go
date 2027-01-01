@@ -279,6 +279,26 @@ type forwardFanout struct {
 	// qualifying observation that the release interval counts from.
 	satSince atomic.Int64
 	lastSat  atomic.Int64
+	// fullSince and lastFull are the same for a full confined leg alone, without a band.
+	fullSince atomic.Int64
+	lastFull  atomic.Int64
+}
+
+// noteFull takes a look at the confined leg. Being full ends with a whole pause without it.
+func (f *forwardFanout) noteFull(nowNano int64, full bool, pause time.Duration) {
+	if nowNano-f.lastFull.Load() >= int64(pause) {
+		f.fullSince.Store(0)
+	}
+	if !full {
+		return
+	}
+	f.lastFull.Store(nowNano)
+	f.fullSince.CompareAndSwap(0, nowNano)
+}
+
+func (f *forwardFanout) staysFull(nowNano int64, least time.Duration) bool {
+	since := f.fullSince.Load()
+	return since != 0 && nowNano-since >= int64(least)
 }
 
 // forwardFanoutStep applies one observation to the latch. qualifies requires a band and
@@ -337,11 +357,13 @@ func (m *routeMux) noteForwardLoad(legs []groupLeg) {
 		return
 	}
 	idx := m.confinedForwardIdx()
+	now, full := time.Now().UnixNano(), idx >= 0 && m.tpSelector.Saturated(idx)
+	// The relief of a fan-out does not make the leg fast.
+	m.fwdFan.noteFull(now, full || m.fwdFan.on.Load(), m.knDur(routersettings.UnidirFanoutRelease))
 	// Engaging reads window pressure but holding reads only demand, since fan-out relieves the
 	// pressure and a pressure-held latch would release mid-upload.
-	qualifies := idx >= 0 && len(m.forwardFanoutLegs(legs, idx)) > 0 &&
-		(m.fwdFan.on.Load() || m.tpSelector.Saturated(idx))
-	on, changed := m.forwardFanoutStep(time.Now().UnixNano(), qualifies,
+	qualifies := idx >= 0 && len(m.forwardFanoutLegs(legs, idx)) > 0 && (m.fwdFan.on.Load() || full)
+	on, changed := m.forwardFanoutStep(now, qualifies,
 		m.knDur(routersettings.UnidirFanoutEngage), m.knDur(routersettings.UnidirFanoutRelease))
 	if !changed {
 		return
@@ -383,6 +405,11 @@ func (m *routeMux) forwardFanoutLegs(legs []groupLeg, cur int) []int {
 	// Order the band fastest first. Round-robin gives a slow leg an equal share, so frames
 	// arrive out of order and drain the yamux window above.
 	ceil := lat[0] * m.knRatio(routersettings.UnidirFanoutMaxSkew)
+	// A leg that stays full is slow, and a frame on it also waits behind the ones before it. Any
+	// leg that delivers sooner than that helps.
+	if m.fwdFan.staysFull(time.Now().UnixNano(), m.knDur(routersettings.UnidirFanoutRelease)) {
+		ceil = max(ceil, m.ackDelayMsTp(legs[cur].tp.Entry.ID))
+	}
 	type bandLeg struct {
 		idx int
 		lat float64

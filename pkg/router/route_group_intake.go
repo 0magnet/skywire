@@ -503,7 +503,10 @@ func (rg *RouteGroup) handleLegStatePacket(packet routing.Packet) error {
 	// The peer resends its whole set every legStateResyncInterval, so only a change is an
 	// event. Otherwise the 256-deep ring floods.
 	changed := rg.mux.isLegStandby(idx) != standby
-	rg.mux.setLegStandby(idx, standby)
+	// The exit repeats our own park of a leg just dialed, which must not end its use for uploads.
+	if changed || !standby {
+		rg.mux.setLegStandby(idx, standby)
+	}
 	rg.mu.Unlock()
 	rg.notePeerLegState(tpEntryID(tp), standby)
 	if rg.logger != nil {

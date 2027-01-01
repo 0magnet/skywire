@@ -60,3 +60,40 @@ func (r *emuRig) sentBytes() (n uint64) {
 	}
 	return n
 }
+
+// TestEmuUploadUsesTheFasterLeg checks an upload takes the other leg when the one it is on is
+// slow, in every layout of a tunnel.
+func TestEmuUploadUsesTheFasterLeg(t *testing.T) {
+	for _, adaptive := range []bool{false, true} {
+		for _, slowDirect := range []bool{false, true} {
+			for _, flipped := range []bool{false, true} {
+				for _, path := range []float64{208, 450} {
+					t.Run(fmt.Sprintf("adaptive %v slow direct %v flipped %v path %v", adaptive, slowDirect, flipped, path), func(t *testing.T) {
+						t.Parallel()
+						slow := tcpLeg("slow", slowDirect, emuMB/4, tcpThresholdHigh, 160*time.Millisecond)
+						fast := tcpLeg("fast", !slowDirect, 2*emuMB, tcpThresholdHigh, time.Duration(path)*time.Millisecond)
+						slow.Up.QueueBytes, fast.Up.QueueBytes = 256*1024, 256*1024
+						rig := newEmuRig(t, emuOpts{Legs: []emuLegSpec{slow, fast}, Directional: true, LegState: true, HolRetx: true})
+						if adaptive {
+							directionShape(t, rig, false)
+							// The exit tells it of a leg that was just dialed, as its own copy starts parked.
+							rig.B.rg.sendLegStateByID(rig.ids[1], true)
+							time.Sleep(time.Second)
+						}
+						rig.writeBytes = 32 * 1024
+						pathLatencySet(rig, 0, 160)
+						pathLatencySet(rig, 1, path)
+						rig.A.rg.mux.setFlipped(flipped)
+						x := rig.Transfer(emuUp, 8*emuMB, 4*emuTimeout)
+						require.NoError(t, x.Err)
+						require.True(t, x.HashOK)
+						legs := rig.A.rg.mux.snapshotLegs()
+						speed := 8 / x.Elapsed.Seconds()
+						t.Logf("%.2f MB/s, slow leg %.1f MB, fast leg %.1f MB", speed, float64(legs[0].SentBytes)/emuMB, float64(legs[1].SentBytes)/emuMB)
+						require.Greater(t, speed, 0.8, "the slow leg alone gives 0.25")
+					})
+				}
+			}
+		}
+	}
+}
