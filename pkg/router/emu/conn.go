@@ -295,3 +295,10 @@ func (d *Direction) SetDelay(v time.Duration) { d.l.setCfg(func(c *LinkConfig) {
 
 // RateSet changes the rate of the direction while it carries, in bytes per second.
 func (d *Direction) RateSet(bps int64) { d.l.setCfg(func(c *LinkConfig) { c.RateBps = bps }) }
+
+// Pause lets the direction send nothing for the wait, after the frames that it already has.
+func (d *Direction) Pause(wait time.Duration) {
+	d.l.mu.Lock()
+	defer d.l.mu.Unlock()
+	d.l.nextFree = later(d.l.nextFree, time.Now()).Add(wait)
+}

@@ -67,6 +67,7 @@ type downloadClass struct {
 	askedAt time.Time
 	movedAt time.Time
 	trial   bool // the leg is used to learn its speed
+	crawl   legCrawl
 	read    map[uuid.UUID]legBurst
 	payload map[uuid.UUID]uint64
 }
@@ -77,6 +78,8 @@ type downloadView struct {
 	legs     [2]uuid.UUID // multihop, direct
 	moved    [2]uint64    // payload since the last tick
 	carrying bool
+	bps      float64 // the last window of downloadLook
+	crawl    float64 // the speed of a download that is far too slow, else 0
 }
 
 func classIndex(direct bool) int {
@@ -135,6 +138,7 @@ func (rg *RouteGroup) downloadClassLook() (v downloadView, steady [2]legBurst) {
 	}
 	c.payload, c.read = payload, read
 	v.carrying = v.moved[0]+v.moved[1] >= uint64(rg.knInt(routersettings.PoolLoadMinBps)) //nolint:gosec // positive
+	v.bps = rg.direction.download.bps
 	return v, steady
 }
 
@@ -206,6 +210,14 @@ func (d *legDirection) downloadClassStep(now time.Time, v *downloadView, usersCu
 	current, other := v.current(), v.other()
 	have, haveAt := s.rateRead(current, usersCurrent)
 	want, _ := s.rateRead(other, usersOther)
+	if c.crawl.left != uuid.Nil || c.crawl.settled {
+		return "", false // the download stays until it ends
+	}
+	if v.crawl > 0 && (want <= 0 || want >= legSpeedCollapse*v.crawl) {
+		c.trial = false
+		c.crawl.leave(current)
+		return fmt.Sprintf("the download gets %s on the other leg, which gave %s before", legSpeedText(v.crawl), legSpeedText(have)), true
+	}
 	margin := legSpeedGain
 	if v.carrying {
 		margin = legSpeedCollapse // what the old leg still holds comes late
@@ -275,6 +287,7 @@ func downloadClassPlace(placed []*RouteGroup, now time.Time, frozen bool) bool {
 			speeds.rateNote(v.legs[class], float64(users)*float64(r.bytes)/(float64(r.nanos)/1e9), beside, now)
 		}
 	}
+	downloadCrawlLook(views, now)
 	for i := range views {
 		v := &views[i]
 		if v.legs[0] == uuid.Nil || v.legs[1] == uuid.Nil || !v.g.downloadAskDue(v, now) {
