@@ -59,6 +59,7 @@ type Client struct {
 	// uploadRates is the upload speed by transport, guarded by sessionsMu. uploadTargets are
 	// the targets of recent large streams, guarded by streamsMu (tunnel_upload_pick.go).
 	uploadRates   map[string]legUpload
+	downloadRates map[string]legUpload // the same for downloads
 	uploadTargets map[string]uploadTarget
 	// uploadEnded asks for a new snapshot, which has the speeds that the upload showed.
 	uploadEnded atomic.Bool
@@ -1525,6 +1526,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	probes := make([]float64, len(c.sessions))
 	uploads, expected := make([]float64, len(c.sessions)), make([]float64, len(c.sessions))
 	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
+	sustained := make([]float64, len(c.sessions))
 	best := 0.0
 	anyBusy := false
 	// Benched and standby tunnels are skipped unless no other live one exists. The exception is
@@ -1574,6 +1576,9 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			rtts[i], rttOK[i] = m.rttPick(now, counts[i])
 			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
 			paths[i], carrying[i] = m.pathCarrying(now, counts[i])
+			if r := c.downloadRates[paths[i]]; now.Sub(r.at) <= uploadRateFresh {
+				sustained[i] = r.bps
+			}
 			uploads[i], _ = m.capacityTx(now)
 			expected[i] = c.uploadRateOf(m, now)
 		}
@@ -1581,7 +1586,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	if dir == pickAny {
 		// The soonest expected finish wins. Without any ping, leastLoaded decides.
 		credits := tunnelCredits(lines, steady, probes)
-		idx := pickParallelIndex(counts, rtts, credits, paths, carrying)
+		idx := pickParallelIndex(counts, rtts, credits, sustained, paths, carrying)
 		if idx < 0 {
 			idx = pickLoneUpload(pickLoneIndex(counts, rtts, credits), counts, rtts, credits, uploads)
 		}

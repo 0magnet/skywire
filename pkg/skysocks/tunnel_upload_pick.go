@@ -29,7 +29,7 @@ const (
 	uploadPickBytes = 4 * 1024 * 1024
 )
 
-// legUpload is how fast a transport carried uploads, in any tunnel.
+// legUpload is how fast a transport carried long transfers of one direction, in any tunnel.
 type legUpload struct {
 	bps float64
 	at  time.Time
@@ -45,6 +45,9 @@ func (c *Client) noteUploadRates(snap proxystatus.Snapshot) {
 // applyUploadRates notes the speeds in a snapshot, and the legs of each tunnel. The caller
 // holds sessionsMu.
 func (c *Client) applyUploadRates(tunnels map[routing.Port]proxystatus.Tunnel, now time.Time) {
+	if c.downloadRates == nil {
+		c.downloadRates = map[string]legUpload{}
+	}
 	if c.uploadRates == nil {
 		c.uploadRates = map[string]legUpload{}
 	}
@@ -53,8 +56,19 @@ func (c *Client) applyUploadRates(tunnels map[routing.Port]proxystatus.Tunnel, n
 			delete(c.uploadRates, id)
 		}
 	}
+	for id, r := range c.downloadRates {
+		if now.Sub(r.at) > uploadRateFresh {
+			delete(c.downloadRates, id)
+		}
+	}
 	for _, t := range tunnels {
 		for _, leg := range t.Legs {
+			if leg.DownloadBps > 0 {
+				seen := now.Add(-time.Duration(leg.DownloadAgeMS * float64(time.Millisecond)))
+				if now.Sub(seen) <= uploadRateFresh && seen.After(c.downloadRates[leg.TransportID].at) {
+					c.downloadRates[leg.TransportID] = legUpload{leg.DownloadBps, seen}
+				}
+			}
 			at := now.Add(-time.Duration(leg.UploadAgeMS * float64(time.Millisecond)))
 			if leg.UploadBps > 0 && now.Sub(at) <= uploadRateFresh && at.After(c.uploadRates[leg.TransportID].at) {
 				c.uploadRates[leg.TransportID] = legUpload{leg.UploadBps, at}

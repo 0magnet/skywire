@@ -88,6 +88,8 @@ type Leg struct {
 	Download       bool    // the exit was asked to send downloads on this leg
 	UploadBps      float64 // what the leg delivered in its last long upload, 0 if unknown
 	UploadAgeMS    float64 // how long ago that was
+	DownloadBps    float64 // what the leg delivered in the long downloads of the session, 0 if unknown
+	DownloadAgeMS  float64 // how long ago that was
 	// Source names where a leg that is not this group's own dial came from:
 	// a leg the standby-pool arbiter took ("standby :4, re-homed in place").
 	// Empty for an ordinary dialed leg.

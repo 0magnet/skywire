@@ -117,9 +117,9 @@ func (m *tunnelMeter) loneStarted(now time.Time) {
 	m.mu.Unlock()
 }
 
-// pickParallelIndex returns the tunnel expected to finish a large download first beside the
-// ones that run. It is -1 when none runs or no rate is known, and pickLoneIndex decides.
-func pickParallelIndex(counts []int, rtts, rates []float64, paths []string, carrying []bool) int {
+// pickParallelIndex returns the tunnel expected to finish a large download first beside others, or
+// -1 to let pickLoneIndex decide. rates are peaks, sustained is from whole downloads, 0 if unknown.
+func pickParallelIndex(counts []int, rtts, rates, sustained []float64, paths []string, carrying []bool) int {
 	best, near := 0.0, math.Inf(1)
 	streams, parallel := map[string]int{}, false
 	for i, n := range counts {
@@ -154,6 +154,9 @@ func pickParallelIndex(counts []int, rtts, rates []float64, paths []string, carr
 			rate = lineRateUntriedShare * best * near / rtts[i]
 		}
 		rate = min(rate, parallelPickSustained*best)
+		if sustained[i] > 0 {
+			rate = min(rate, sustained[i])
+		}
 		if ms := lonePickRoundTrips*rtts[i] + parallelPickBytes/rate*1000*float64(beside+1); ms < bestMs {
 			idx, bestMs = i, ms
 		}

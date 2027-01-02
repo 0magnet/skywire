@@ -380,6 +380,9 @@ type MuxLegInfo struct {
 	// UploadAgeMS how long ago that was. 0 is unknown.
 	UploadBps   float64 `json:"upload_bps,omitempty"`
 	UploadAgeMS float64 `json:"upload_age_ms,omitempty"`
+	// DownloadBps and DownloadAgeMS are the same for the downloads of the session over this leg.
+	DownloadBps   float64 `json:"download_bps,omitempty"`
+	DownloadAgeMS float64 `json:"download_age_ms,omitempty"`
 	// Hops is the leg's full forward route (every hop to the destination),
 	// with full PKs and per-hop transport type + latency where known.
 	Hops []MuxHopInfo `json:"hops,omitempty"`

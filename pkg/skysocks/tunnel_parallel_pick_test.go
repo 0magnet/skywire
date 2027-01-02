@@ -10,13 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/proxystatus"
+	"github.com/skycoin/skywire/pkg/routing"
 )
 
 // parallelPlaced places downloads that start together and returns how many each tunnel got.
 func parallelPlaced(downloads int, rtts, rates []float64, paths []string) []int {
 	counts, carrying := make([]int, len(rtts)), make([]bool, len(rtts))
 	for range downloads {
-		idx := pickParallelIndex(counts, rtts, rates, paths, carrying)
+		idx := pickParallelIndex(counts, rtts, rates, make([]float64, len(rtts)), paths, carrying)
 		if idx < 0 {
 			idx = pickLoneIndex(counts, rtts, rates)
 		}
@@ -175,4 +176,26 @@ func TestTunnelPathRate(t *testing.T) {
 	require.InDelta(t, 6*testMB, apply("fast"), 1)
 	require.Equal(t, "fast", meters[1].path.transport)
 	require.InDelta(t, 5*testMB, apply("multihop"), 1)
+}
+
+// TestParallelDownloadsAvoidSlowPath uses a tunnel of the live session of 2027-01-01 that once
+// had a second at 6 MB/s and gave 0.9 MB/s in whole downloads. Its download ended last.
+func TestParallelDownloadsAvoidSlowPath(t *testing.T) {
+	c, meters := parallelSession(t, []float64{135, 150, 165, 155}, []float64{10 * testMB, 8 * testMB, 7 * testMB, 6 * testMB})
+	snap := proxystatus.Snapshot{}
+	for i, m := range meters {
+		m.port = routing.Port(i + 1) //nolint:gosec // small
+		snap.Tunnels = append(snap.Tunnels, proxystatus.Tunnel{LocalPort: uint16(m.port), Legs: []proxystatus.Leg{{
+			TransportID: string(rune('a' + i)), Alive: true, Download: true,
+			DownloadBps: []float64{5 * testMB, 5 * testMB, 5 * testMB, 0.9 * testMB}[i], DownloadAgeMS: 60_000}}})
+	}
+	c.applyTunnelPaths(snap)
+	counts := make([]int, 4)
+	for range 4 {
+		s := c.pickSession()
+		counts[slices.Index(c.sessions, s)]++
+		_, err := s.Open()
+		require.NoError(t, err)
+	}
+	require.Equal(t, []int{2, 1, 1, 0}, counts)
 }

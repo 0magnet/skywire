@@ -49,6 +49,9 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 		stats = rg.mux.snapshotLegs()
 	}
 
+	rg.direction.mu.Lock()
+	speeds := rg.direction.speedsLocked(time.Now())
+	rg.direction.mu.Unlock()
 	dstPK := rg.desc.DstPK()
 	info.Legs = make([]MuxLeg, 0, len(tpsCopy))
 	for i, tp := range tpsCopy {
@@ -104,6 +107,9 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 			if tp != nil {
 				bps, age := rg.mux.uploadRate(tp.Entry.ID)
 				leg.UploadBps, leg.UploadAgeMS = bps, float64(age)/float64(time.Millisecond)
+				if rate, at := speeds.rateRead(tp.Entry.ID, 0); rate > 0 {
+					leg.DownloadBps, leg.DownloadAgeMS = rate, float64(time.Since(at))/float64(time.Millisecond)
+				}
 			}
 		}
 		leg.Download = tp != nil && tp.Entry.ID == download
@@ -311,6 +317,9 @@ type MuxLeg struct {
 	// UploadAgeMS how long ago that was. 0 is unknown.
 	UploadBps   float64 `json:"upload_bps,omitempty"`
 	UploadAgeMS float64 `json:"upload_age_ms,omitempty"`
+	// DownloadBps and DownloadAgeMS are the same for the downloads of the session over this leg.
+	DownloadBps   float64 `json:"download_bps,omitempty"`
+	DownloadAgeMS float64 `json:"download_age_ms,omitempty"`
 	// Hops is the full forward route with full PKs and per-hop latency where known. Empty if
 	// the path was not recorded.
 	Hops []RouteHopInfo `json:"hops,omitempty"`

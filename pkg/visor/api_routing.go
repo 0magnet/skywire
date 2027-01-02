@@ -186,6 +186,8 @@ func muxRouteGroupInfoFrom(infos []router.MuxInfo) []visorapi.MuxRouteGroupInfo 
 				Download:         leg.Download,
 				UploadBps:        leg.UploadBps,
 				UploadAgeMS:      leg.UploadAgeMS,
+				DownloadBps:      leg.DownloadBps,
+				DownloadAgeMS:    leg.DownloadAgeMS,
 				CapacityPriorBps: leg.CapacityPriorBps,
 			})
 		}
