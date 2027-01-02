@@ -22,6 +22,8 @@ const (
 	uploadLegRefresh = time.Second
 	// uploadHelperTrips is how many round trips a helping leg may always hold, so it can grow.
 	uploadHelperTrips = 3
+	// uploadNearShare of the round trip of the direct leg is about as near.
+	uploadNearShare = 1.05
 )
 
 // legUploadSpeed is what a transport showed with uploads. triedAt is its last trial.
@@ -195,7 +197,12 @@ func (m *routeMux) uploadLegChoose(legs []groupLeg, held int, starts bool, now t
 		}
 	}
 	switch {
+	case best < 0 && held >= 0:
+		return held, false, ""
 	case best < 0:
+		if near := m.uploadLegNear(legs); near >= 0 {
+			return near, false, fmt.Sprintf("leg %d is no farther than the direct leg, and no upload speed is known", near)
+		}
 		return -1, false, ""
 	case held >= 0 && m.uploadPick.trial.Load() && heldBps <= 0:
 		return held, true, ""
@@ -206,6 +213,33 @@ func (m *routeMux) uploadLegChoose(legs []groupLeg, held int, starts bool, now t
 		return held, false, ""
 	}
 	return best, false, fmt.Sprintf("leg %d is the fastest for uploads with %s", best, legSpeedText(bestBps))
+}
+
+// uploadLegNear is the nearest multihop leg, if it is about as near as the direct one, or -1. Of
+// two such legs the direct one is often far slower, as all tunnels share it.
+func (m *routeMux) uploadLegNear(legs []groupLeg) int {
+	near, nearMs, directMs := -1, 0.0, 0.0
+	for idx := range legs {
+		tp := legs[idx].tp
+		if tp == nil || tp.Closed() || !m.legReadyAt(idx) {
+			continue
+		}
+		ms := m.legE2ERttMsTp(tp.Entry.ID)
+		if ms <= 0 {
+			continue
+		}
+		if m.legIsDirectTp(tp) {
+			if directMs <= 0 || ms < directMs {
+				directMs = ms
+			}
+		} else if near < 0 || ms < nearMs {
+			near, nearMs = idx, ms
+		}
+	}
+	if directMs <= 0 || nearMs > uploadNearShare*directMs {
+		return -1
+	}
+	return near
 }
 
 // uploadTrip is the round trip of the whole path of a leg in seconds.

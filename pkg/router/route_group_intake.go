@@ -691,6 +691,11 @@ func (rg *RouteGroup) handlePongPacket(packet routing.Packet) error {
 		// (see routeMux.legDelayBasisMs).
 		if rg.mux != nil {
 			rg.mux.setLegE2ERTT(pongLegID, e2e)
+			// The ping reached the peer over this leg, so the peer has its rule. A leg that the peer parks
+			// gets no other packet, and would stay unused.
+			rg.mu.Lock()
+			rg.mux.markLegReady(rg.legIndexLocked(pongLegID))
+			rg.mu.Unlock()
 		}
 	}
 

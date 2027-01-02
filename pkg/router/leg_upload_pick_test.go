@@ -132,3 +132,50 @@ func TestUploadHelperQueue(t *testing.T) {
 	m.tpSelector.SetInflight([]int64{1e5, 1e5, 0})
 	require.False(t, m.uploadHelperFull(legs, 1, 0))
 }
+
+// TestUploadLegNear checks an upload without any known speed starts on a multihop leg that is about as
+// near as the direct one, stays there, and leaves it for one that showed more.
+func TestUploadLegNear(t *testing.T) {
+	m, legs, ids := uploadPickMux(t)
+	exit := cipher.PubKey{1}
+	m.setDirectional(true, exit, cipher.PubKey{2})
+	setRemoteForTest(legs[0].tp, exit)
+	setRemoteForTest(legs[1].tp, cipher.PubKey{3})
+	setRemoteForTest(legs[2].tp, cipher.PubKey{4})
+	trips := func(ms ...float64) {
+		for i := range ids {
+			m.setLegE2ERTT(ids[i], ms[i])
+		}
+		m.uploadPick.pickedAt, m.uploadPick.id = time.Time{}, uuid.Nil
+	}
+	trips(0, 150, 0)
+	require.Equal(t, -1, m.uploadLeg(legs), "the direct leg has no round trip yet")
+	trips(138, 150, 0)
+	require.Equal(t, -1, m.uploadLeg(legs), "the multihop leg is farther")
+	trips(138, 150, 128)
+	require.Equal(t, 2, m.uploadLeg(legs))
+	m.uploadPick.pickedAt = time.Time{}
+	require.Equal(t, 2, m.uploadLeg(legs), "it is used until a speed is known")
+	m.uploadSpeeds.Load().note(ids[0], 4e6, time.Now())
+	m.uploadPick.pickedAt = time.Time{}
+	require.Equal(t, 0, m.uploadLeg(legs))
+}
+
+// TestEmuUploadUsesParkedLeg checks an upload uses a spare leg that the exit never sent anything on,
+// as the one of 50304 that was dialed and stayed unused for six uploads.
+func TestEmuUploadUsesParkedLeg(t *testing.T) {
+	rig := uploadRowRig(t, true, []emuLegSpec{
+		directionLeg("multihop", 3*emuMB, 5*emuMB, 170*time.Millisecond),
+		tcpLeg("direct", true, 3*emuMB, tcpThresholdHigh, 140*time.Millisecond)})
+	mux := rig.A.rg.mux
+	mux.legMu.Lock()
+	mux.legs[1].ready = false // a dialed leg starts like this
+	mux.legMu.Unlock()
+	require.Eventually(t, func() bool {
+		rig.A.rg.legLivenessServiceFn(0)
+		return mux.legReadyAt(1)
+	}, 5*time.Second, 200*time.Millisecond)
+	before := rig.legSentBytes(rig.A)
+	require.True(t, rig.Transfer(emuUp, 16*emuMB, emuTimeout).HashOK)
+	require.Greater(t, rig.legSentBytes(rig.A)[1]-before[1], uint64(2*emuMB))
+}
