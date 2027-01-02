@@ -156,7 +156,7 @@ func (c *shapeConverge) directAdd(g *RouteGroup, host legDirectHost, hops []rout
 // of the app is not taken.
 func (c *shapeConverge) directReserve(id uuid.UUID) *RouteGroup {
 	for _, s := range c.pool {
-		if s != nil && s.legReserve && !s.isClosed() && s.standbyTunnel() && s.aliveLegCount() == 1 && s.firstLegTpID() == id {
+		if s != nil && s.legReserve && !s.isClosed() && !s.reserveReleased.Load() && s.standbyTunnel() && s.aliveLegCount() == 1 && s.firstLegTpID() == id {
 			return s
 		}
 	}

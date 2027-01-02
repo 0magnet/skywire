@@ -254,7 +254,7 @@ func poolCandidates(g *RouteGroup, pool []*RouteGroup, sibling map[uuid.UUID]str
 
 	out := make([]poolCandidate, 0, len(pool))
 	for _, s := range pool {
-		if s == nil || s == g || s.isClosed() || !s.standbyTunnel() {
+		if s == nil || s == g || s.isClosed() || s.reserveReleased.Load() || !s.standbyTunnel() {
 			continue
 		}
 		s.mu.Lock()

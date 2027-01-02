@@ -183,6 +183,9 @@ type RouteGroup struct {
 	// legReserve marks a group built by a leg split. It may be taken as a leg but never
 	// promoted to a tunnel. Set before registration and never changed.
 	legReserve bool
+	// reserveSince is when the split made this group. reserveReleased is set when the pool closes it.
+	reserveSince    time.Time
+	reserveReleased atomic.Bool
 	// legDirectRefused is set by a dial with a hop floor, which must not get a direct leg.
 	legDirectRefused bool
 

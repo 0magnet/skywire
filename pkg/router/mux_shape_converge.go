@@ -140,6 +140,7 @@ func shapeStep(active, pool []*RouteGroup, now time.Time,
 	}
 
 	c := &shapeConverge{key: shapeSessionKey(live), active: live, pool: pool, now: now, grow: grow, target: target}
+	c.reserveRelease()
 	if c.composeDirect() {
 		return shapeVerdictMoved
 	}

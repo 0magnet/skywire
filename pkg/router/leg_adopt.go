@@ -211,7 +211,7 @@ func (rg *RouteGroup) requestAdopt(desc routing.RouteDescriptor) (*rehomeLeg, er
 
 // adoptableChain is the reserve's one chain, or why it has none to give.
 func (rg *RouteGroup) adoptableChain() (routing.Rule, *transport.ManagedTransport, error) {
-	if !rg.legReserve {
+	if !rg.legReserve || rg.reserveReleased.Load() {
 		return nil, nil, errors.New("only a leg reserve can be adopted as a tunnel")
 	}
 	if rg.mux == nil || !rg.mux.legRehomeEnabled {

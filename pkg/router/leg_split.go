@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -220,7 +221,7 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	ns.muxEvents = rg.muxEvents
 	ns.rehomeHost = rg.rehomeHost
 	ns.SetAppName(rg.AppName())
-	ns.legReserve = true
+	ns.legReserve, ns.reserveSince = true, time.Now()
 	// A chain returned to the pool is a standby tunnel. An empty accept-side role stays empty.
 	if rg.TunnelRole() == tunnelRoleActive {
 		ns.SetTunnelRole(tunnelRoleStandby)
