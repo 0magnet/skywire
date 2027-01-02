@@ -143,6 +143,8 @@ func muxRouteGroupInfoFrom(infos []router.MuxInfo) []visorapi.MuxRouteGroupInfo 
 			TunnelRole:         info.TunnelRole,
 			DisjointRoutes:     info.DisjointRoutes,
 			LegReserve:         info.LegReserve,
+			UploadBps:          info.UploadBps,
+			UploadAgeMS:        info.UploadAgeMS,
 			AgeMS:              info.AgeMS,
 			Shape:              info.Shape,
 			ShapeTarget:        info.ShapeTarget,

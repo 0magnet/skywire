@@ -54,11 +54,13 @@ func statusTunnelOf(index int, info visorapi.MuxRouteGroupInfo, self cipher.PubK
 		MuxEnabled: info.MuxEnabled,
 		// "active" / "standby", as the dialing app labeled it. Empty
 		// unless this visor is the one holding the tunnels.
-		Role:       info.TunnelRole,
-		LegReserve: info.LegReserve,
-		AuditionMS: info.AgeMS,
-		LocalPort:  uint16(localPort),
-		RemotePort: uint16(remotePort),
+		Role:        info.TunnelRole,
+		LegReserve:  info.LegReserve,
+		UploadBps:   info.UploadBps,
+		UploadAgeMS: info.UploadAgeMS,
+		AuditionMS:  info.AgeMS,
+		LocalPort:   uint16(localPort),
+		RemotePort:  uint16(remotePort),
 	}
 	for _, leg := range info.Legs {
 		t.Legs = append(t.Legs, proxyLegFrom(leg, throughput))

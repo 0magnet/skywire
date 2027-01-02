@@ -341,6 +341,8 @@ type Tunnel struct {
 	// can be composed back in as a leg but never becomes a tunnel, because no
 	// app session runs over it.
 	LegReserve bool
+	// UploadBps is what the last whole upload got over all legs, and UploadAgeMS how long ago.
+	UploadBps, UploadAgeMS float64
 	// LocalPort is the route group's LOCAL port — the one name the app, the
 	// visor and the bench's carrier.tsv already share for one tunnel (the
 	// same port NoteMuxEvent is addressed by). It is what lets the dialing

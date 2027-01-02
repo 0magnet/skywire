@@ -319,6 +319,9 @@ type MuxRouteGroupInfo struct {
 	// LegReserve: a standby group a leg split built — composable as a leg,
 	// never promotable to a tunnel (it has no app session).
 	LegReserve bool `json:"leg_reserve,omitempty"`
+	// UploadBps is what the last whole upload got over all legs, and UploadAgeMS how long ago.
+	UploadBps   float64 `json:"upload_bps,omitempty"`
+	UploadAgeMS float64 `json:"upload_age_ms,omitempty"`
 	// AgeMS is how long this route group has existed. For a standby tunnel it is how long it
 	// has been held and measured without a stream.
 	AgeMS float64 `json:"age_ms,omitempty"`

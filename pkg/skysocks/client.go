@@ -61,6 +61,8 @@ type Client struct {
 	uploadRates   map[string]legUpload
 	downloadRates map[string]legUpload // the same for downloads
 	uploadTargets map[string]uploadTarget
+	// uploadHome is the tunnel where the last uploads were good, guarded by sessionsMu.
+	uploadHome *yamux.Session
 	// uploadEnded asks for a new snapshot, which has the speeds that the upload showed.
 	uploadEnded atomic.Bool
 	listener    net.Listener
@@ -374,7 +376,9 @@ type tunnelMeter struct {
 	pathAt   time.Time   // the last change of path, pings before it took another one
 	// uploadLegs are the transports that an upload can use. Client.sessionsMu guards it.
 	uploadLegs []string
-	loneAt     time.Time // when a lone stream last started here
+	// uploadWhole is what the last whole upload got over all of them.
+	uploadWhole legUpload
+	loneAt      time.Time // when a lone stream last started here
 	// snubC is closed while the tunnel is snubbed and replaced on un-snub, so chunks can select
 	// on it. Guarded by mu.
 	snubC chan struct{}
@@ -1524,7 +1528,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	lines := make([]float64, len(c.sessions))
 	steady := make([]bool, len(c.sessions))
 	probes := make([]float64, len(c.sessions))
-	uploads, expected := make([]float64, len(c.sessions)), make([]float64, len(c.sessions))
+	uploads, expected := make([]float64, len(c.sessions)), make([]legUpload, len(c.sessions))
 	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
 	sustained := make([]float64, len(c.sessions))
 	best := 0.0
@@ -1591,9 +1595,8 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			idx = pickLoneUpload(pickLoneIndex(counts, rtts, credits), counts, rtts, credits, uploads)
 		}
 		if kind == pickUpload {
-			if i := pickUploadIndex(idx, counts, rtts, expected, c.uploadsBySession()); i >= 0 {
-				idx = i
-			}
+			choice := uploadChoice{counts: counts, beside: c.uploadsBySession(), rtts: rtts, rates: expected, downloadBps: parallelPickSustained * slices.Max(lines)}
+			idx = c.pickUploadLocked(idx, choice, now)
 		}
 		if idx < 0 {
 			idx = leastLoaded(counts)
