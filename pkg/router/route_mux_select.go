@@ -329,6 +329,9 @@ func (m *routeMux) forwardLatencies(legs []groupLeg, cand []int) ([]float64, boo
 // confinedForwardLeg picks the lowest-latency leg, cached and with hysteresis. Dead or
 // parked incumbents drop at once as a rehome. Caller holds rg.mu.
 func (m *routeMux) confinedForwardLeg(legs []groupLeg, wantDirect bool, dst, src cipher.PubKey) int {
+	if idx := m.uploadLeg(legs); idx >= 0 {
+		return idx
+	}
 	now := time.Now().UnixNano()
 	if m.confinedFwdIdx >= 0 && m.confinedFwdIdx < len(legs) &&
 		now-m.confinedFwdAtNano < int64(confinedForwardRefresh) {
@@ -372,6 +375,8 @@ func (m *routeMux) confinedForwardLeg(legs []groupLeg, wantDirect bool, dst, src
 	switch {
 	case placeholder:
 		m.confinedFwdChalIdx, m.confinedFwdChalHits = -1, 0
+	case held < 0 && prev >= 0 && prev < len(legs) && legs[prev].tp != nil && !legs[prev].tp.Closed() && m.legReadyAt(prev):
+		reason = fmt.Sprintf("the client sends on %s legs now, rehomed from leg %d to leg %d", map[bool]string{true: "direct", false: "multihop"}[wantDirect], prev, best)
 	case held < 0 && prev >= 0:
 		reason = fmt.Sprintf("leg %d is no longer selectable (dead, parked to standby, or a direct leg joined) — rehomed to leg %d", prev, best)
 	case held >= 0 && best != prev && measured:

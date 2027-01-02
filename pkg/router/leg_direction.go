@@ -59,10 +59,11 @@ type legSpeeds struct {
 	legs      map[uuid.UUID]*legSpeed
 	flows     map[legFlowKey]legFlow
 	rates     map[uuid.UUID]*legRate // downloads, see leg_download_class.go
+	uploads   *legUploadSpeeds       // see leg_upload_pick.go
 }
 
 func newLegSpeeds(now time.Time) *legSpeeds {
-	return &legSpeeds{createdAt: now, legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{}, rates: map[uuid.UUID]*legRate{}}
+	return &legSpeeds{createdAt: now, legs: map[uuid.UUID]*legSpeed{}, flows: map[legFlowKey]legFlow{}, rates: map[uuid.UUID]*legRate{}, uploads: newLegUploadSpeeds()}
 }
 
 func (s *legSpeeds) entryLocked(id uuid.UUID) *legSpeed {
@@ -195,6 +196,7 @@ func legSpeedsShare(active []*RouteGroup, now time.Time) {
 	for _, g := range active {
 		g.direction.mu.Lock()
 		g.direction.session = oldest
+		g.mux.uploadSpeedsShare(oldest.uploads)
 		g.direction.mu.Unlock()
 	}
 }

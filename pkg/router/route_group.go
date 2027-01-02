@@ -554,6 +554,10 @@ func (rg *RouteGroup) Write(p []byte) (n int, err error) {
 		return 0, nil
 	}
 
+	if rg.mux != nil {
+		rg.mux.uploadWriteStarts(len(p))
+		defer rg.mux.uploadWriteEnds()
+	}
 	// Wake the service loops before the send-window wait, so the window is being refreshed.
 	rg.signalServiceWake()
 

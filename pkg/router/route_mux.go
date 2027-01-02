@@ -263,7 +263,11 @@ type routeMux struct {
 	flipPin byte
 	// downloadDirect is the leg class the client asked the exit for, once downloadAsked is set.
 	// uploadRates is the speed of each leg for uploads (leg_upload_rate.go).
-	uploadRates                   legUploadRates
+	uploadRates legUploadRates
+	// uploadSpeeds is the same for all tunnels of the session, see leg_upload_pick.go.
+	uploadSpeeds                  atomic.Pointer[legUploadSpeeds]
+	uploadBurst                   uploadBurst
+	uploadPick                    uploadLegPick
 	downloadAsked, downloadDirect bool
 	// Flip-controller hysteresis state (see unidir.go unidirFlipTick). Touched
 	// ONLY by the single unidir-flip loop goroutine, so no lock of their own.
@@ -375,6 +379,7 @@ func newRouteMux(logger *logging.Logger, sackEnabled bool) *routeMux {
 		confinedFwdChalIdx: -1,
 	}
 	m.confinedFwdCur.Store(-1)
+	m.uploadSpeeds.Store(newLegUploadSpeeds())
 	// Set the baseline RACK factor here, since atomic.Int64 has noCopy and cannot go in a
 	// struct literal.
 	m.rackFactorMilli.Store(int64(routersettings.RackReorderFactor.Ratio() * 1000))

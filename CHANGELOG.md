@@ -33,6 +33,8 @@ that turn out to be fast.
   arrives first. An upload of 8 MB could send 70 MB before and still fail.
 - An upload leaves a slow route for a faster one in every layout of a tunnel, also when the faster one
   was dialed as a spare or has more than twice the latency.
+- An upload starts on the route of its tunnel that measured fastest for uploads, and a slower route gets
+  only what it delivers in the same time. This applies with and without a policy.
 - A download no longer stops for seconds while an upload fills the route that carries its acks.
 - The proxy sends an upload to a site that only got uploads in the last hour over the tunnel that
   measured fastest for uploads.

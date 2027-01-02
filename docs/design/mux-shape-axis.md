@@ -152,6 +152,15 @@ large download in it. A speed
 counts for 8 minutes, and a leg of unknown speed counts like the best one, so
 that it is tried.
 
+An upload starts when more than 256 KB were written without a pause of 250 ms
+(`pkg/router/leg_upload_pick.go`). It then takes the leg that measured fastest for
+uploads, of either class, and smaller writes keep the leg of the class. All tunnels of
+a policy session share these speeds for 10 minutes. A leg of unknown speed goes first
+once in 4 minutes, and the known ones help as soon as its window is full. While the
+legs share an upload, a helping leg holds no more than it delivers until the first leg
+is through with its own bytes, or in two round trips. So the end of the upload does not
+wait for it.
+
 With a direct transport to the exit each tunnel holds one multihop leg first and
 one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
 direct transport. All tunnels of a session use one

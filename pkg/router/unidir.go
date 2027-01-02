@@ -4,6 +4,7 @@ package router
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -363,15 +364,19 @@ func (m *routeMux) noteForwardLoad(legs []groupLeg) {
 	// Engaging reads window pressure but holding reads only demand, since fan-out relieves the
 	// pressure and a pressure-held latch would release mid-upload.
 	qualifies := idx >= 0 && len(m.forwardFanoutLegs(legs, idx)) > 0 && (m.fwdFan.on.Load() || full)
+	engage := m.knDur(routersettings.UnidirFanoutEngage)
+	if m.uploadPick.trial.Load() {
+		engage = 0 // the legs of known speed carry what the trial cannot
+	}
 	on, changed := m.forwardFanoutStep(now, qualifies,
-		m.knDur(routersettings.UnidirFanoutEngage), m.knDur(routersettings.UnidirFanoutRelease))
+		engage, m.knDur(routersettings.UnidirFanoutRelease))
 	if !changed {
 		return
 	}
 	if on {
 		m.noteFanoutChange(true, fmt.Sprintf(
 			"leg %d kept filling its send window for %v — the upload is now striding %d legs within %.1fx of its latency",
-			idx, m.knDur(routersettings.UnidirFanoutEngage), len(m.forwardFanoutLegs(legs, idx)), m.knRatio(routersettings.UnidirFanoutMaxSkew)))
+			idx, engage, len(m.forwardFanoutLegs(legs, idx)), m.knRatio(routersettings.UnidirFanoutMaxSkew)))
 		return
 	}
 	m.noteFanoutChange(false, "the forward direction has written nothing for the whole release interval — the upload is back on its single leg")
@@ -410,6 +415,9 @@ func (m *routeMux) forwardFanoutLegs(legs []groupLeg, cur int) []int {
 	if m.fwdFan.staysFull(time.Now().UnixNano(), m.knDur(routersettings.UnidirFanoutRelease)) {
 		ceil = max(ceil, m.ackDelayMsTp(legs[cur].tp.Entry.ID))
 	}
+	if m.uploadPick.trial.Load() {
+		ceil = math.Inf(1)
+	}
 	type bandLeg struct {
 		idx int
 		lat float64
@@ -446,11 +454,11 @@ func (m *routeMux) pickFanoutLeg(legs []groupLeg, payload []byte, cur int) int {
 	// Ask the scheduler first, within the band. Plain round-robin splits unequal RTT legs by
 	// bandwidth-delay product, making the slower leg the bottleneck.
 	if idx := m.tpSelector.SelectForPayload(payload); idx >= 0 && idx < len(legs) && inBand(idx) &&
-		!m.legProbeExhausted(idx) && !m.tpSelector.Saturated(idx) {
+		!m.legProbeExhausted(idx) && !m.fanoutLegFull(legs, idx, cur) {
 		return idx
 	}
 	for _, idx := range band {
-		if !m.tpSelector.Saturated(idx) {
+		if !m.fanoutLegFull(legs, idx, cur) {
 			return idx
 		}
 	}
@@ -464,7 +472,7 @@ func (m *routeMux) forwardFanoutRoom(legs []groupLeg, cur int) bool {
 	if len(band) == 0 {
 		return !m.tpSelector.Saturated(cur)
 	}
-	return slices.ContainsFunc(band, func(idx int) bool { return !m.tpSelector.Saturated(idx) })
+	return slices.ContainsFunc(band, func(idx int) bool { return !m.fanoutLegFull(legs, idx, cur) })
 }
 
 // legArrivalMs is how long a frame needs on a transport now, with what waits before it. Zero is

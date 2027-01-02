@@ -76,7 +76,10 @@ func (m *routeMux) uploadRatesNote(now int64) {
 			r = &legUploadRate{}
 			u.byLeg[id] = r
 		}
-		r.record(bytes, held[id], now)
+		at := r.at
+		if r.record(bytes, held[id], now); r.at != at {
+			m.uploadSpeeds.Load().note(id, r.bps, time.Unix(0, r.at))
+		}
 	}
 	for id := range u.byLeg {
 		if _, known := acked[id]; !known {
