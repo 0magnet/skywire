@@ -170,6 +170,25 @@ Downloads are spread by the app (`pkg/skysocks/tunnel_parallel_pick.go`). One
 that starts beside another counts as 4 MiB at half the best peak rate, and
 tunnels whose downloads ride one first transport count as one busy path.
 
+The router tells the app what long downloads got from each leg (`download_bps`), and a
+parallel download counts on no more than that. The peak rate alone is not enough, since
+one good second keeps it up for half an hour.
+
+A running download cannot change its tunnel, only the leg
+(`pkg/router/leg_download_crawl.go`). When it gets less than a third of what its leg is
+known for, in three looks of about a second, the client asks for the other class. It does
+so while other tunnels are fast, unless all of them share a full line. A slow server looks
+the same, so the speed of the leg is only changed when the other leg delivers more.
+Otherwise the download stays where it is until it ends, and the next 4 minutes have no
+such move.
+
+The pool is meant to hold one tunnel for each disjoint route, up to `pool.size_cap` (32)
+with the active ones. With `4x2` that is 4 active and 28 standby groups with 36 legs. The
+app keeps this number. A split adds a group that the app does not count, so one that no
+tunnel took within a minute is closed (`pkg/router/leg_reserve_release.go`), known slow
+ones first, then the oldest. This waits while the standbys of the app are fewer than
+`pool.min_standby` and one for each active tunnel.
+
 The status reports a policy shape as an explicit one, with the source
 `mux.shape`, because clients read that word.
 

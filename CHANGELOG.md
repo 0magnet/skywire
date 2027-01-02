@@ -24,7 +24,7 @@ that turn out to be fast.
 - The routing policy is `preset:adaptive` when POLICYPERDIAL is not set. An existing visor switches
   at its next `skywire autoconfig`. To keep the old behavior, run `skywire autoconfig --policy none`.
 - Under the adaptive policy the proxy keeps four active tunnels with one sending route and one spare
-  each, and it sets up one spare instead of up to 512.
+  each. As without a policy, it also keeps standby tunnels, up to 32 tunnels in all.
 - Under the adaptive policy an upload through the proxy uses all routes of its tunnel, and a download
   uses the one of them that measured faster for downloads. An upload does not change that.
 - An upload through the proxy over two routes no longer waits for the slow one while the other has
@@ -39,6 +39,9 @@ that turn out to be fast.
 - The proxy sends an upload to a site that only got uploads in the last hour over the tunnel that
   measured fastest for uploads.
 - The proxy client spreads downloads that run at the same time over tunnels that do not share a route.
+  A tunnel whose route was slow in whole downloads gets fewer of them, also when it was fast for a moment.
+- Under the adaptive policy a download that runs far slower than its route usually does tries the other
+  route of its tunnel after about three seconds, also while other downloads are fast.
 - The built-in routing policies run as Go code. WebAssembly is only used for policy files of your own.
 - "Load wallet" of the Skycoin wallet is now called "Restore from seed".
 
@@ -50,6 +53,7 @@ that turn out to be fast.
 - A new connection no longer avoids a near tunnel because of pings that waited behind the last transfer.
 - An unused active tunnel is replaced by a nearer standby. The wait before it started over whenever
   two standbys were about equally near.
+- The pool of standby tunnels no longer grows by one each time a slow route is replaced.
 - The visor and the proxy client no longer park different tunnels when a mux shape is set.
 - A second proxy client with its own name gets the status that its tunnel choice depends on.
 - Clearing the routing policy at runtime is saved as `none`.
