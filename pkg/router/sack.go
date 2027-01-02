@@ -2,7 +2,6 @@
 package router
 
 import (
-	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -236,6 +235,10 @@ type retxBuffer struct {
 	// Nil is unknown.
 	heldByTp  map[uuid.UUID]int64
 	ackedByTp map[uuid.UUID]uint64
+	// busyByTp is when a transport last got enough to be busy with an upload, and uploadAll is all of
+	// them together (leg_upload_rate.go).
+	busyByTp  map[uuid.UUID]int64
+	uploadAll legUploadLoad
 	// evictedQueued has the leg of each frame that a full buffer forgot while it waited in a send
 	// queue. Nobody acked it, so it must still be sent.
 	evictedQueued map[uint32]uuid.UUID
@@ -260,6 +263,7 @@ func newRetxBuffer(capacity int) *retxBuffer {
 		capacity:  capacity,
 		heldByTp:  make(map[uuid.UUID]int64),
 		ackedByTp: make(map[uuid.UUID]uint64),
+		busyByTp:  make(map[uuid.UUID]int64),
 		owedByTp:  make(map[uuid.UUID]*retxOwed),
 
 		evictedQueued: make(map[uint32]uuid.UUID),
@@ -299,12 +303,21 @@ func (rb *retxBuffer) Store(seq uint32, data []byte, tpID uuid.UUID) bool {
 		sentAt: time.Now(),
 		tpID:   tpID,
 	}
-	rb.heldByTp[tpID] += int64(len(cp))
+	rb.addHeld(tpID, len(cp))
 	return true
+}
+
+// addHeld adds n bytes to tp's in-flight accounting. Caller holds rb.mu.
+func (rb *retxBuffer) addHeld(tp uuid.UUID, n int) {
+	leg, now := legUploadLoad{held: rb.heldByTp[tp], busy: rb.busyByTp[tp]}, time.Now()
+	leg.hold(int64(n), now)
+	rb.heldByTp[tp], rb.busyByTp[tp] = leg.held, leg.busy
+	rb.uploadAll.hold(int64(n), now)
 }
 
 // subHeld releases n bytes from tp's in-flight accounting. Caller holds rb.mu.
 func (rb *retxBuffer) subHeld(tp uuid.UUID, n int) {
+	rb.uploadAll.hold(-int64(n), time.Time{})
 	if v := rb.heldByTp[tp] - int64(n); v > 0 {
 		rb.heldByTp[tp] = v
 	} else {
@@ -317,6 +330,7 @@ func (rb *retxBuffer) subHeld(tp uuid.UUID, n int) {
 func (rb *retxBuffer) acked(e *retxEntry) {
 	rb.subHeld(e.tpID, len(e.data))
 	rb.ackedByTp[e.tpID] += uint64(len(e.data))
+	rb.uploadAll.acked += uint64(len(e.data))
 	if e.retxCount == 0 && len(e.tried) == 0 && !e.queued {
 		rb.owed(e.tpID).prove(e.writtenAt())
 	}
@@ -389,11 +403,15 @@ func (rb *retxBuffer) AckedBytes(tp uuid.UUID) uint64 {
 	return rb.ackedByTp[tp]
 }
 
-// ackedByLeg copies the acked bytes of every transport, and the ones it has in flight.
-func (rb *retxBuffer) ackedByLeg() (acked map[uuid.UUID]uint64, held map[uuid.UUID]int64) {
+// uploadLoads copies what every transport has to deliver, and all of them together.
+func (rb *retxBuffer) uploadLoads() (legs map[uuid.UUID]legUploadLoad, all legUploadLoad) {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
-	return maps.Clone(rb.ackedByTp), maps.Clone(rb.heldByTp)
+	legs = make(map[uuid.UUID]legUploadLoad, len(rb.ackedByTp))
+	for id, acked := range rb.ackedByTp {
+		legs[id] = legUploadLoad{acked: acked, held: rb.heldByTp[id], busy: rb.busyByTp[id]}
+	}
+	return legs, rb.uploadAll
 }
 
 // SetTpID re-tags seq's last-send transport (a retransmit moved it). No-op for
@@ -403,7 +421,7 @@ func (rb *retxBuffer) SetTpID(seq uint32, tpID uuid.UUID) {
 	defer rb.mu.Unlock()
 	if e, ok := rb.entries[seq]; ok && e.tpID != tpID {
 		rb.subHeld(e.tpID, len(e.data))
-		rb.heldByTp[tpID] += int64(len(e.data))
+		rb.addHeld(tpID, len(e.data))
 		if e.tpID != uuid.Nil && !slices.Contains(e.tried, e.tpID) {
 			e.tried = append(e.tried, e.tpID)
 		}

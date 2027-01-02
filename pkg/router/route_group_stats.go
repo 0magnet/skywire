@@ -4,6 +4,8 @@ package router
 import (
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/router/routersettings"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -37,6 +39,10 @@ func (rg *RouteGroup) MuxStats() MuxInfo {
 	info.PerFrameNoise = rg.perFrameNoiseActive
 	info.TunnelRole = rg.tunnelRole
 	info.LegReserve = rg.legReserve
+	if rg.mux != nil {
+		bps, age := rg.mux.uploadRate(uuid.Nil)
+		info.UploadBps, info.UploadAgeMS = bps, float64(age)/float64(time.Millisecond)
+	}
 	if !rg.createdAt.IsZero() {
 		info.AgeMS = float64(time.Since(rg.createdAt)) / float64(time.Millisecond)
 	}
@@ -229,6 +235,8 @@ type MuxInfo struct {
 	// LegReserve is a standby group a leg split built: a chain the pool may
 	// compose back in as a leg, but not a tunnel the app can promote.
 	LegReserve bool
+	// UploadBps is what the last whole upload got over all legs, and UploadAgeMS how long ago.
+	UploadBps, UploadAgeMS float64
 	// Shape is the active tunnels' leg widths ("4x1" or "n1,n2"). ShapeTarget and ShapeSource
 	// give the advisory target. Empty unless an active tunnel (docs/design/mux-shape-axis.md).
 	Shape       string

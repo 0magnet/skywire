@@ -917,6 +917,16 @@ func (ts *transportSelector) LegWindow(i int) (inflight, window float64) {
 	return ts.ecfLegs[i].inflightBytes, ts.ecfLegs[i].cwndBytes
 }
 
+// LegTripLeast is the round trip of leg i in ms without a queue, 0 when unknown.
+func (ts *transportSelector) LegTripLeast(i int) float64 {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if i < 0 || i >= len(ts.ecfLegs) {
+		return 0
+	}
+	return ts.ecfLegs[i].rttMinMs
+}
+
 // Saturated reports whether leg i is at its send window (real in-flight fed
 // and at or past the window). Unknown legs are never saturated.
 func (ts *transportSelector) Saturated(i int) bool {

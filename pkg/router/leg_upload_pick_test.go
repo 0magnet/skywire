@@ -102,3 +102,33 @@ func TestUploadHelperFull(t *testing.T) {
 	require.False(t, m.uploadHelperFull(legs, 2, 0), "a leg of unknown speed keeps its window")
 	require.False(t, m.uploadHelperFull(legs, 0, 0))
 }
+
+// TestUploadHelperDelayed checks a helping leg whose last acks came late gets frames again once it
+// has delivered them.
+func TestUploadHelperDelayed(t *testing.T) {
+	m, legs, _ := uploadPickMux(t)
+	late := ecfLegState{rttMs: 900, rttMinMs: 150, cwndBytes: 1e6, ready: true}
+	m.tpSelector.SetECFState([]ecfLegState{late, late, late})
+	m.tpSelector.SetInflight([]int64{3e5, 3e5, 0})
+	require.True(t, m.fanoutLegFull(legs, 0, 0))
+	require.True(t, m.fanoutLegFull(legs, 1, 0))
+	require.False(t, m.fanoutLegFull(legs, 2, 0))
+}
+
+// TestUploadHelperQueue checks the queue of a helping leg does not allow it to hold more.
+func TestUploadHelperQueue(t *testing.T) {
+	m, legs, _ := uploadPickMux(t)
+	id := legs[1].tp.Entry.ID
+	now := time.Now()
+	m.uploadSpeeds.Load().note(legs[0].tp.Entry.ID, 4e6, now)
+	m.uploadSpeeds.Load().note(id, 0.5e6, now)
+	m.legE2EMu.Lock()
+	m.legE2EByTp = map[uuid.UUID]float64{id: 1500}
+	m.legE2EMu.Unlock()
+	leg := ecfLegState{rttMs: 150, rttMinMs: 150, cwndBytes: 1e7, ready: true}
+	m.tpSelector.SetECFState([]ecfLegState{leg, leg, leg})
+	m.tpSelector.SetInflight([]int64{1e5, 3e5, 0})
+	require.True(t, m.uploadHelperFull(legs, 1, 0))
+	m.tpSelector.SetInflight([]int64{1e5, 1e5, 0})
+	require.False(t, m.uploadHelperFull(legs, 1, 0))
+}

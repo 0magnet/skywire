@@ -302,3 +302,13 @@ func (d *Direction) Pause(wait time.Duration) {
 	defer d.l.mu.Unlock()
 	d.l.nextFree = later(d.l.nextFree, time.Now()).Add(wait)
 }
+
+// TCPThresholdSet changes where slow start ends, in segments. A low one is a connection that lost
+// packets, so it grows slowly after the next pause.
+func (d *Direction) TCPThresholdSet(segments int) {
+	d.l.mu.Lock()
+	defer d.l.mu.Unlock()
+	if d.l.tcp != nil {
+		d.l.tcp.threshold = float64(segments)
+	}
+}

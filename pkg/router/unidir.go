@@ -365,7 +365,7 @@ func (m *routeMux) noteForwardLoad(legs []groupLeg) {
 	// pressure and a pressure-held latch would release mid-upload.
 	qualifies := idx >= 0 && len(m.forwardFanoutLegs(legs, idx)) > 0 && (m.fwdFan.on.Load() || full)
 	engage := m.knDur(routersettings.UnidirFanoutEngage)
-	if m.uploadPick.trial.Load() {
+	if m.uploadPick.trial.Load() || full && m.uploadCrawls(legs[idx].tp) {
 		engage = 0 // the legs of known speed carry what the trial cannot
 	}
 	on, changed := m.forwardFanoutStep(now, qualifies,
@@ -415,7 +415,7 @@ func (m *routeMux) forwardFanoutLegs(legs []groupLeg, cur int) []int {
 	if m.fwdFan.staysFull(time.Now().UnixNano(), m.knDur(routersettings.UnidirFanoutRelease)) {
 		ceil = max(ceil, m.ackDelayMsTp(legs[cur].tp.Entry.ID))
 	}
-	if m.uploadPick.trial.Load() {
+	if m.uploadPick.trial.Load() || m.uploadCrawls(legs[cur].tp) {
 		ceil = math.Inf(1)
 	}
 	type bandLeg struct {

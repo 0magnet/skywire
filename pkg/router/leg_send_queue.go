@@ -184,7 +184,11 @@ func (rg *RouteGroup) legSend(leg *muxLeg, f legFrame) {
 	if rg.isClosed() || rg.isRemoteClosed() || !rg.mux.retxBuf.QueuedOn(f.seq, tpEntryID(f.tp)) {
 		return
 	}
+	start := time.Now()
 	err := rg.writePacket(context.Background(), f.tp, f.packet, f.ruleID)
+	if time.Since(start) >= legUploadBlocked {
+		rg.mux.uploadLegFull(tpEntryID(f.tp))
+	}
 	rg.mux.retxBuf.Written(f.seq, tpEntryID(f.tp))
 	if err != nil {
 		if !rg.resendOnAnotherLeg(f.tp, f.seq) {

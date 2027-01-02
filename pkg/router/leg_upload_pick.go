@@ -21,7 +21,7 @@ const (
 	// uploadLegRefresh is how often a running upload looks for a faster leg.
 	uploadLegRefresh = time.Second
 	// uploadHelperTrips is how many round trips a helping leg may always hold, so it can grow.
-	uploadHelperTrips = 2
+	uploadHelperTrips = 3
 )
 
 // legUploadSpeed is what a transport showed with uploads. triedAt is its last trial.
@@ -53,6 +53,14 @@ func (s *legUploadSpeeds) note(id uuid.UUID, bps float64, at time.Time) {
 		v.bps, v.at = bps, at
 		s.byLeg[id] = v
 	}
+}
+
+// latest is the newest speed of the leg, however old, and when it was seen.
+func (s *legUploadSpeeds) latest(id uuid.UUID) (bps float64, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.byLeg[id]
+	return v.bps, v.at
 }
 
 // read is the speed of the leg, 0 for one of unknown speed. trial is whether it may be tried.
@@ -191,7 +199,7 @@ func (m *routeMux) uploadLegChoose(legs []groupLeg, held int, starts bool, now t
 		return -1, false, ""
 	case held >= 0 && m.uploadPick.trial.Load() && heldBps <= 0:
 		return held, true, ""
-	case untried >= 0 && starts:
+	case untried >= 0 && (starts || held >= 0 && m.uploadCrawls(legs[held].tp)):
 		speeds.tried(legs[untried].tp.Entry.ID, now)
 		return untried, true, fmt.Sprintf("an upload learns the speed of leg %d, leg %d gives %s", untried, best, legSpeedText(bestBps))
 	case held >= 0 && heldBps*legSpeedGain >= bestBps:
@@ -205,16 +213,22 @@ func (m *routeMux) uploadTrip(tp *transport.ManagedTransport) float64 {
 	return max(tp.GetLatency(), m.legE2ERttMsTp(tp.Entry.ID)) / 1000
 }
 
-// uploadSpeed is the speed of a leg, or what its oldest bytes show when they come much too late.
-// A connection that was idle starts slowly, which takes less than legRateTime.
+// uploadSpeed is the speed of a leg, or what it gives now when that is far less. The oldest bytes
+// tell it first, when they come much too late. A cold connection starts slowly for a moment.
 func (m *routeMux) uploadSpeed(tp *transport.ManagedTransport, now time.Time) (bps float64, trial bool) {
 	id := tp.Entry.ID
 	bps, trial = m.uploadSpeeds.Load().read(id, now)
+	trip := m.uploadTrip(tp)
+	tripTime := time.Duration(trip * float64(time.Second))
+	if running, known := m.uploadCurrent(id, tripTime, now); known && (bps <= 0 || legSpeedCollapse*running < bps) {
+		return max(running, 1), false
+	}
+	bps = max(bps, m.uploadGrown(id, tripTime, now))
 	if bps <= 0 || m.retxBuf == nil {
 		return bps, trial
 	}
 	held := float64(m.retxBuf.HeldBytes([]uuid.UUID{id})[0])
-	late := m.retxBuf.Owed(id).Seconds() - m.uploadTrip(tp)
+	late := m.retxBuf.Owed(id).Seconds() - trip
 	if late > legRateTime.Seconds() && held > 0 && legSpeedCollapse*held < bps*late {
 		bps = held / late
 	}
@@ -229,16 +243,42 @@ func (m *routeMux) uploadHelperFull(legs []groupLeg, idx, cur int) bool {
 	}
 	now := time.Now()
 	own, _ := m.uploadSpeed(legs[cur].tp, now)
-	bps, _ := m.uploadSpeeds.Load().read(legs[idx].tp.Entry.ID, now)
+	helper, trip := legs[idx].tp.Entry.ID, m.uploadTrip(legs[idx].tp)
+	bps, _ := m.uploadSpeeds.Load().read(helper, now)
 	if own <= 0 || bps <= 0 {
 		return false
 	}
+	bps = max(bps, m.uploadGrown(helper, time.Duration(trip*float64(time.Second)), now))
+	// The round trip without the queue of the leg, or what it holds would allow it to hold more.
+	if least := m.tpSelector.LegTripLeast(idx) / 1000; least > 0 {
+		trip = min(trip, least)
+	}
 	held, _ := m.tpSelector.LegWindow(idx)
 	ahead, _ := m.tpSelector.LegWindow(cur)
-	return held >= bps*max(uploadHelperTrips*m.uploadTrip(legs[idx].tp), ahead/own)
+	full := held >= bps*max(uploadHelperTrips*trip, ahead/own)
+	if full {
+		m.uploadLegSpared(helper)
+	}
+	return full
 }
 
-// fanoutLegFull reports whether a fanned out upload has to leave leg idx out for now.
+// uploadCrawls reports whether the upload gets far less from its leg than the leg gave before, so
+// that any other leg should help at once.
+func (m *routeMux) uploadCrawls(tp *transport.ManagedTransport) bool {
+	now := time.Now()
+	known, _ := m.uploadSpeeds.Load().read(tp.Entry.ID, now)
+	if known <= 0 {
+		return false
+	}
+	bps, _ := m.uploadSpeed(tp, now)
+	return bps < known
+}
+
+// fanoutLegFull reports whether a fanned out upload has to leave leg idx out for now. The delay of
+// its last acks fills no leg that has little to deliver, or it would stay out for seconds.
 func (m *routeMux) fanoutLegFull(legs []groupLeg, idx, cur int) bool {
+	if held, _ := m.tpSelector.LegWindow(idx); idx != cur && held < legUploadBusyBytes {
+		return false
+	}
 	return m.tpSelector.Saturated(idx) || m.uploadHelperFull(legs, idx, cur)
 }
