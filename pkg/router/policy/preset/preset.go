@@ -208,11 +208,11 @@ func decideCoupled(ctx Context) Spec {
 	return Spec{}
 }
 
-// adaptiveSessionShape is four tunnels, each with one carrying leg and one warm spare.
+// adaptiveSessionShape is four tunnels with two legs. Each direction uses the leg that measured faster.
 // Striping one stream over two legs halved its speed in the 2026-12-30 comparison.
 const adaptiveSessionShape = "4x2"
 
-// decideAdaptive keeps one leg carrying and one warm spare for every app but chat. An app
+// decideAdaptive keeps an active leg and a spare that uploads may use, except for chat. An app
 // with a tunnel pool gets adaptiveSessionShape instead.
 func decideAdaptive(ctx Context, cands []Candidate) Spec {
 	// Apply adaptive width overrides from cli_overrides before sizing.
