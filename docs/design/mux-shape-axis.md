@@ -151,15 +151,20 @@ does not count as slow.
 
 The proxy keeps uploads on the tunnel where the last ones were good, as its connections
 are warm (`pkg/skysocks/tunnel_upload_pick.go`). It moves them when another tunnel
-measured at least 1.25 times faster. A tunnel without a speed of the last 8 minutes gets
-one upload while the best known one is below three quarters of what a long download gets.
+measured at least 1.25 times faster. It sends no upload just to measure a tunnel, as each
+of those cost a whole slow upload. The second upload to a target decides where they start.
+That is the tunnel of the first one, or the one with the shortest round trip over a multihop
+leg if that is at least 5% shorter. A direct leg does not count there, because it is near
+whatever it gives. Only when an upload gets less than a quarter of a long download do the
+next ones go to a tunnel that had none yet.
 Nothing tells that a new stream is an upload, so this is for targets that got an upload
 in the last hour and served no large download in it.
 
 An upload starts when more than 256 KB were written without a pause of 250 ms
 (`pkg/router/leg_upload_pick.go`). It then takes the leg that measured fastest for
 uploads, of either class, and smaller writes keep the leg of the class. All tunnels of
-a policy session share these speeds for 10 minutes. A leg of unknown speed goes first
+a policy session share these speeds for 10 minutes. Without any known speed it starts on a
+multihop leg that is about as near as the direct one. A leg of unknown speed goes first
 once in 4 minutes, and the known ones help as soon as its window is full. They also help
 at once when the first leg gives less than half of its known speed, and the fastest one
 then takes its place. While the legs share an upload, a helping leg holds no more than it

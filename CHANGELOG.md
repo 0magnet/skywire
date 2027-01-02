@@ -38,6 +38,7 @@ that turn out to be fast.
 - A download no longer stops for seconds while an upload fills the route that carries its acks.
 - The proxy sends uploads to a site that only got uploads in the last hour over the tunnel where the
   last ones were good, and moves them only to one that measured clearly faster.
+  They start on the tunnel with the shortest route, and no upload is spent to measure another one.
 - Parallel downloads no longer make the proxy swap an active tunnel for an unmeasured standby. Their share
   of the line looked slow beside the speed of a single download.
 - The upload speed of a route is measured over whole uploads. It could show 138 MB/s on a 100 Mbit/s
@@ -51,6 +52,8 @@ that turn out to be fast.
 
 ### Fixed
 
+- An upload through the proxy uses the spare route of its tunnel from the start. One that was dialed
+  for the tunnel stayed unused for uploads until a download had used it.
 - The proxy client measures how fast each tunnel is with any traffic, HTTPS included. A new
   connection goes to the tunnel that should finish it first. A slow idle tunnel is replaced, at once
   when a spare is known to be at least 1.5 times as fast.
