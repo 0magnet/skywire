@@ -62,21 +62,20 @@ func TestPickUploadTunnel(t *testing.T) {
 	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost), "the target serves downloads now")
 }
 
-// TestPickUploadTriesUnknownTunnel checks a tunnel that was not used yet gets one upload when the
-// known one is poor, loses if it is no better, and is tried again when that is long ago.
-func TestPickUploadTriesUnknownTunnel(t *testing.T) {
+// TestPickUploadLeavesPoorTunnel checks a far too slow tunnel gives the uploads to one that had none
+// yet. They come back only when that one is clearly slower, and nothing is tried twice.
+func TestPickUploadLeavesPoorTunnel(t *testing.T) {
 	c, snapshot := uploadSession(t)
 	uploadStream(c, uploadHost, 8*testMB, 5000)
 	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost), "nothing is known")
-	snapshot(0, 3, 1, 0, 0)
-	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost), "a good one keeps the uploads")
-	snapshot(0, 0.9, 0.8, 0, 0)
+	snapshot(0, 1.5, 1, 0, 0)
+	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost), "half of a download is no reason to leave")
+	snapshot(0, 0.5, 0.4, 0, 0)
 	require.Same(t, c.sessions[1], c.pickSessionTo(uploadHost))
-	snapshot(0, 0.9, 0.8, 1, 1)
-	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost), "the gain is too small to move")
-	c.uploadRates["2"] = legUpload{testMB, time.Now().Add(-uploadRateFresh - time.Second)}
-	c.uploadRates["3"] = c.uploadRates["2"]
-	require.Same(t, c.sessions[1], c.pickSessionTo(uploadHost), "it may have recovered")
+	snapshot(0, 0.5, 0.4, 0.45, 0.45)
+	require.Same(t, c.sessions[1], c.pickSessionTo(uploadHost), "the gain is too small to move")
+	snapshot(0, 0.5, 0.4, 0.1, 0.1)
+	require.Same(t, c.sessions[0], c.pickSessionTo(uploadHost))
 }
 
 // uploadRatesOf has measured speeds of now in MB/s.
@@ -92,8 +91,7 @@ func uploadRatesOf(now time.Time, speeds ...float64) (rates []legUpload) {
 func TestPickUploadsTogether(t *testing.T) {
 	now, rtts := time.Now(), []float64{134, 143}
 	pick := func(home int, counts, beside []int, speeds ...float64) int {
-		i, _ := pickUploadIndex(0, uploadChoice{counts: counts, beside: beside, rtts: rtts, rates: uploadRatesOf(now, speeds...), home: home}, now)
-		return i
+		return pickUploadIndex(0, uploadChoice{counts: counts, beside: beside, rtts: rtts, rates: uploadRatesOf(now, speeds...), trips: make([]float64, 2), untried: make([]bool, 2), home: home})
 	}
 	require.Equal(t, 0, pick(-1, []int{0, 0}, []int{0, 0}, 4, 5))
 	require.Equal(t, 1, pick(1, []int{0, 0}, []int{0, 0}, 5, 4), "it stays with the warm one")
@@ -186,6 +184,7 @@ func TestUploadEndedKeepsPriors(t *testing.T) {
 func TestPickUploadsAfterStart(t *testing.T) {
 	c, meters := parallelSession(t, []float64{134, 143, 150, 160}, []float64{6 * testMB, 6 * testMB, 6 * testMB, 6 * testMB})
 	uploadStream(c, uploadHost, 8*testMB, 5000)
+	c.downloadRates = map[string]legUpload{"d": {9 * testMB, time.Now()}}
 	legs := [][]float64{{1.1, 0.5}, {4.4, 0.6}, {4, 0.5}, {2.4, 0.6}}
 	known := map[int]bool{}
 	var got []int
@@ -209,4 +208,102 @@ func TestPickUploadsAfterStart(t *testing.T) {
 		c.applyTunnelPaths(snap)
 	}
 	require.Equal(t, []int{0, 1, 1, 1, 1, 1, 1, 1}, got)
+}
+
+// uploadSetTunnel is an active tunnel of a recorded session. gives is its usual upload in MB/s, 0 when
+// it got none there.
+type uploadSetTunnel struct {
+	multihop, direct string
+	trip, gives      float64
+}
+
+// uploadSetPlay sends uploads from the first tunnel on, and returns the tunnels that got them. wait
+// passes between two of them.
+func uploadSetPlay(t *testing.T, tunnels []uploadSetTunnel, uploads int, wait time.Duration) (got []int) {
+	t.Helper()
+	rtts, rates := make([]float64, len(tunnels)), make([]float64, len(tunnels))
+	for i := range tunnels {
+		rtts[i], rates[i] = 134+float64(i), 9*testMB
+	}
+	c, meters := parallelSession(t, rtts, rates)
+	// Two direct transports serve all tunnels, and the speed of each is known after its first use.
+	speeds, seen := map[string]float64{"c3b9": 1.2, "7503": 1.5}, map[string]time.Time{}
+	pick := 0
+	for range uploads {
+		now, snap := time.Now(), proxystatus.Snapshot{}
+		for i, tunnel := range tunnels {
+			meters[i].port = routing.Port(i + 1)              //nolint:gosec // a few
+			s := proxystatus.Tunnel{LocalPort: uint16(i + 1)} //nolint:gosec // a few
+			for _, id := range []string{tunnel.multihop, tunnel.direct} {
+				leg := proxystatus.Leg{TransportID: id, Alive: true, Direct: id == tunnel.direct, RouteLatencyMS: 130}
+				if !leg.Direct {
+					leg.RouteLatencyMS = tunnel.trip
+				}
+				if at, used := seen[id]; used {
+					leg.UploadBps, leg.UploadAgeMS = speeds[id]*testMB, float64(now.Sub(at).Milliseconds())
+				}
+				s.Legs = append(s.Legs, leg)
+			}
+			snap.Tunnels = append(snap.Tunnels, s)
+		}
+		c.applyTunnelPaths(snap)
+		if len(got) == 0 { // the target is not known as one for uploads yet
+			uploadStream(c, uploadHost, 8*testMB, 5000)
+		} else {
+			pick = slices.Index(c.sessions, c.pickSessionTo(uploadHost))
+		}
+		got = append(got, pick)
+		gives := tunnels[pick].gives
+		if gives <= 0 {
+			gives = 4
+		}
+		speeds[tunnels[pick].multihop] = gives - speeds[tunnels[pick].direct]
+		seen[tunnels[pick].multihop], seen[tunnels[pick].direct] = now, now
+		meters[pick].uploadWhole = legUpload{gives * testMB, now}
+		for id := range seen {
+			seen[id] = seen[id].Add(-wait)
+		}
+		for _, m := range meters {
+			m.uploadWhole.at = m.uploadWhole.at.Add(-wait)
+		}
+		for id, r := range c.uploadRates {
+			c.uploadRates[id] = legUpload{r.bps, r.at.Add(-wait)}
+		}
+		c.downloadRates = map[string]legUpload{"d": {9 * testMB, now}}
+	}
+	return got
+}
+
+// TestPickUploadRecordedSets plays the ten route sets of 2027-01-02 with the round trips that were
+// known after the first upload. The next ones go to the nearest tunnel, and stay there.
+func TestPickUploadRecordedSets(t *testing.T) {
+	for i, set := range []struct {
+		tunnels []uploadSetTunnel
+		want    int
+	}{
+		{[]uploadSetTunnel{{"3120", "c3b9", 147, 2.45}, {"3ce6", "7503", 141, 4.1}, {"e5f2", "c3b9", 130, 0}, {"8a54", "7503", 164, 0}}, 2},
+		{[]uploadSetTunnel{{"f101", "c3b9", 137, 4.0}, {"3ce6", "7503", 140, 4.1}, {"e5f2", "c3b9", 129, 0}, {"3120", "7503", 150, 4.1}}, 2},
+		{[]uploadSetTunnel{{"f101", "7503", 141, 4.2}, {"9583", "c3b9", 131, 4.9}, {"e5f2", "c3b9", 136, 0}, {"d421", "c3b9", 183, 1.6}}, 1},
+		{[]uploadSetTunnel{{"f101", "7503", 142, 5.1}, {"e5f2", "c3b9", 131, 3.5}, {"9583", "7503", 129, 0}, {"3120", "c3b9", 149, 0}}, 2},
+		{[]uploadSetTunnel{{"f101", "7503", 139, 4.9}, {"9583", "c3b9", 139, 2.5}, {"e5f2", "7503", 130, 0}, {"d421", "c3b9", 184, 0}}, 2},
+		{[]uploadSetTunnel{{"9583", "c3b9", 129, 5.4}, {"e5f2", "c3b9", 131, 0}, {"a18c", "7503", 150, 2.8}, {"6e71", "7503", 174, 0}}, 0},
+		{[]uploadSetTunnel{{"9583", "7503", 131, 4.8}, {"5778", "c3b9", 138, 1.5}, {"652a", "c3b9", 151, 0}, {"65fe", "7503", 207, 0}}, 0},
+		{[]uploadSetTunnel{{"9583", "c3b9", 133, 4.5}, {"e5fa", "c3b9", 149, 0}, {"7c80", "7503", 153, 2.6}, {"82aa", "7503", 180, 0}}, 0},
+		{[]uploadSetTunnel{{"d652", "7503", 149, 3.5}, {"3901", "c3b9", 149, 0.9}, {"25b0", "c3b9", 177, 3.3}, {"9a65", "7503", 190, 0}}, 0},
+		{[]uploadSetTunnel{{"f101", "7503", 141, 4.2}, {"5778", "c3b9", 139, 2.6}, {"d652", "7503", 148, 0}, {"3120", "c3b9", 152, 0}}, 0},
+	} {
+		got := uploadSetPlay(t, set.tunnels, 10, 30*time.Second)
+		require.Equal(t, 0, got[0])
+		for _, pick := range got[1:] {
+			require.Equal(t, set.want, pick, "set %d: %v", i+1, got)
+		}
+	}
+}
+
+// TestPickUploadsForHours plays 100 uploads over hours. They stay on the good tunnel, though the speeds
+// of the others get old. Each try of one of those cost a whole slow upload in the soak.
+func TestPickUploadsForHours(t *testing.T) {
+	tunnels := []uploadSetTunnel{{"e5f2", "7503", 130, 4.5}, {"9a65", "c3b9", 190, 1.9}, {"d421", "c3b9", 183, 1.4}, {"3901", "c3b9", 149, 0.9}}
+	got := uploadSetPlay(t, tunnels, 100, 3*time.Minute)
+	require.Equal(t, make([]int, 100), got)
 }

@@ -376,6 +376,8 @@ type tunnelMeter struct {
 	pathAt   time.Time   // the last change of path, pings before it took another one
 	// uploadLegs are the transports that an upload can use. Client.sessionsMu guards it.
 	uploadLegs []string
+	// uploadTrips is the least round trip in ms of each multihop one.
+	uploadTrips map[string]float64
 	// uploadWhole is what the last whole upload got over all of them.
 	uploadWhole legUpload
 	loneAt      time.Time // when a lone stream last started here
@@ -1529,6 +1531,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 	steady := make([]bool, len(c.sessions))
 	probes := make([]float64, len(c.sessions))
 	uploads, expected := make([]float64, len(c.sessions)), make([]legUpload, len(c.sessions))
+	untried := make([]bool, len(c.sessions))
 	paths, carrying := make([]string, len(c.sessions)), make([]bool, len(c.sessions))
 	sustained := make([]float64, len(c.sessions))
 	best := 0.0
@@ -1584,7 +1587,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 				sustained[i] = r.bps
 			}
 			uploads[i], _ = m.capacityTx(now)
-			expected[i] = c.uploadRateOf(m, now)
+			expected[i], untried[i] = c.uploadRateOf(m, now)
 		}
 	}
 	if dir == pickAny {
@@ -1595,7 +1598,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			idx = pickLoneUpload(pickLoneIndex(counts, rtts, credits), counts, rtts, credits, uploads)
 		}
 		if kind == pickUpload {
-			choice := uploadChoice{counts: counts, beside: c.uploadsBySession(), rtts: rtts, rates: expected, downloadBps: parallelPickSustained * slices.Max(lines)}
+			choice := uploadChoice{counts: counts, beside: c.uploadsBySession(), rtts: rtts, rates: expected, untried: untried, downloadBps: parallelPickSustained * slices.Max(lines)}
 			idx = c.pickUploadLocked(idx, choice, now)
 		}
 		if idx < 0 {

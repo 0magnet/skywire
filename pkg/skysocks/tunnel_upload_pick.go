@@ -22,14 +22,15 @@ const (
 	// uploadTargetKeep and uploadTargetMax bound what is remembered. It stays in memory only.
 	uploadTargetKeep = time.Hour
 	uploadTargetMax  = 256
-	// uploadRateFresh is how long the speed of a leg counts. After it the leg is tried again, so
-	// that one which was slow comes back.
+	// uploadRateFresh is how long the speed of a leg counts, as one that was slow can recover.
 	uploadRateFresh = 8 * time.Minute
 	// uploadPickBytes is the upload that a tunnel is picked for.
 	uploadPickBytes = 4 * 1024 * 1024
-	// uploadPoorShare of the speed of a download is what an upload should get. Below it a tunnel that
-	// carried none lately gets the next one.
-	uploadPoorShare = 0.75
+	// uploadPoorShare of the speed of a download is the least an upload should get. Below it the next
+	// ones go to a tunnel that carried none yet.
+	uploadPoorShare = 0.25
+	// uploadNearerShare of the round trip is clearly nearer. The nearest tunnels gave uploads the most.
+	uploadNearerShare = 0.95
 )
 
 // legUpload is how fast a transport carried long transfers of one direction, in any tunnel.
@@ -83,6 +84,7 @@ func (c *Client) applyUploadRates(tunnels map[routing.Port]proxystatus.Tunnel, n
 			if t.UploadBps > 0 {
 				m.uploadWhole = legUpload{t.UploadBps, now.Add(-time.Duration(t.UploadAgeMS * float64(time.Millisecond)))}
 			}
+			m.noteUploadTrips(t.Legs)
 			m.uploadLegs = m.uploadLegs[:0]
 			for _, leg := range t.Legs {
 				if leg.Alive && leg.TransportID != "" {
@@ -94,8 +96,8 @@ func (c *Client) applyUploadRates(tunnels map[routing.Port]proxystatus.Tunnel, n
 }
 
 // uploadRateOf is what a tunnel gives an upload, and when that was seen. It is its last whole
-// upload, or the best leg that is known from other tunnels. The caller holds sessionsMu.
-func (c *Client) uploadRateOf(m *tunnelMeter, now time.Time) (rate legUpload) {
+// upload, or the best leg that is known from other tunnels. untried is whether a leg may be faster.
+func (c *Client) uploadRateOf(m *tunnelMeter, now time.Time) (rate legUpload, untried bool) {
 	legs, known := 0.0, 0
 	for _, id := range m.uploadLegs {
 		if r, seen := c.uploadRates[id]; seen && now.Sub(r.at) <= uploadRateFresh {
@@ -108,21 +110,24 @@ func (c *Client) uploadRateOf(m *tunnelMeter, now time.Time) (rate legUpload) {
 	}
 	whole := m.uploadWhole
 	if whole.bps <= 0 || now.Sub(whole.at) > uploadTargetKeep {
-		return rate
+		return rate, known < len(m.uploadLegs) || known == 0
 	}
 	if known > 0 && known == len(m.uploadLegs) && legs < whole.bps {
 		whole.bps = legs // another tunnel found them slower since
 	}
-	return whole
+	return whole, false
 }
 
 // uploadChoice is what the tunnel for an upload is chosen from, by index of the session.
 type uploadChoice struct {
-	counts []int // streams, or -1 for a tunnel that sits out
-	beside []int // uploads that run there
-	rtts   []float64
-	rates  []legUpload // zero is unknown
-	home   int         // where the uploads went until now, or -1
+	counts  []int // streams, or -1 for a tunnel that sits out
+	beside  []int // uploads that run there
+	rtts    []float64
+	trips   []float64   // least round trip over a multihop leg, or 0
+	rates   []legUpload // zero is unknown
+	untried []bool      // it had no upload, and the speed of a leg is unknown
+	home    int         // where the uploads went until now, or -1
+	placed  bool        // an upload was placed before
 	// downloadBps is what a download gets at best. An upload far below it is worth a try elsewhere.
 	downloadBps float64
 }
@@ -134,9 +139,24 @@ func (u *uploadChoice) finishMs(i int) float64 {
 	return lonePickRoundTrips*u.rtts[i] + uploadPickBytes/u.rates[i].bps*1000*float64(u.beside[i]+1)
 }
 
-// pickUploadIndex returns the tunnel for an upload, and whether the next ones should go there too. It
-// stays on the warm one unless another showed a clear gain. idx is the pick for a download.
-func pickUploadIndex(idx int, u uploadChoice, now time.Time) (pick int, home bool) {
+// nearestUntried is the nearest untried tunnel that is no busier than pick, or -1.
+func (u *uploadChoice) nearestUntried(pick int) int {
+	near, nearMs := -1, 0.0
+	for i, n := range u.counts {
+		ms := u.trips[i]
+		if ms <= 0 {
+			ms = u.rtts[i]
+		}
+		if i != pick && n >= 0 && n <= u.counts[pick] && ms > 0 && u.untried[i] && (near < 0 || ms < nearMs) {
+			near, nearMs = i, ms
+		}
+	}
+	return near
+}
+
+// pickUploadIndex returns the tunnel for an upload. It stays on the warm one unless another showed a
+// clear gain. idx is the pick for a download.
+func pickUploadIndex(idx int, u uploadChoice) (pick int) {
 	pick = idx
 	if u.home >= 0 && u.counts[u.home] >= 0 {
 		pick = u.home
@@ -150,38 +170,69 @@ func pickUploadIndex(idx int, u uploadChoice, now time.Time) (pick int, home boo
 	if best >= 0 && u.finishMs(pick) >= loneUploadGain*u.finishMs(best) {
 		pick = best
 	}
-	if pick < 0 || u.rates[pick].bps <= 0 || u.rates[pick].bps >= uploadPoorShare*u.downloadBps {
-		return pick, true
+	if pick < 0 {
+		return pick
 	}
-	try := -1
-	for i, n := range u.counts {
-		unknown := u.rates[i].bps <= 0 || now.Sub(u.rates[i].at) > uploadRateFresh
-		if i != pick && n >= 0 && u.rtts[i] > 0 && unknown && (try < 0 || u.rtts[i] < u.rtts[try]) {
-			try = i
-		}
+	near := u.nearestUntried(pick)
+	if near < 0 {
+		return pick
 	}
-	if try >= 0 {
-		return try, false
+	nearer := u.trips[near] > 0 && u.trips[near] < uploadNearerShare*u.trips[pick]
+	poor := u.rates[pick].bps > 0 && u.rates[pick].bps < uploadPoorShare*u.downloadBps
+	if poor || nearer && !u.placed {
+		return near
 	}
-	return pick, true
+	return pick
 }
 
 // pickUploadLocked is pickUploadIndex with what the client knows. The caller holds sessionsMu.
 func (c *Client) pickUploadLocked(idx int, u uploadChoice, now time.Time) int {
-	u.home = -1
-	if c.uploadHome != nil {
+	u.home, u.placed = -1, c.uploadHome != nil
+	if u.placed {
 		u.home = slices.Index(c.sessions, c.uploadHome)
+	}
+	u.trips = make([]float64, len(c.sessions))
+	for i, s := range c.sessions {
+		if m := c.recvStamp[s]; m != nil {
+			u.trips[i] = m.uploadTrip()
+		}
 	}
 	for _, r := range c.downloadRates {
 		if now.Sub(r.at) <= uploadRateFresh {
 			u.downloadBps = max(u.downloadBps, r.bps)
 		}
 	}
-	pick, home := pickUploadIndex(idx, u, now)
-	if pick >= 0 && home && (u.home < 0 || u.beside[u.home] == 0) {
+	pick := pickUploadIndex(idx, u)
+	if pick >= 0 && (u.home < 0 || u.beside[u.home] == 0) {
 		c.uploadHome = c.sessions[pick]
 	}
 	return pick
+}
+
+// noteUploadTrips keeps the least round trip of each multihop leg, as the queue of a transfer adds to
+// it. Direct legs do not count, they are near whatever they give. Client.sessionsMu guards it.
+func (m *tunnelMeter) noteUploadTrips(legs []proxystatus.Leg) {
+	trips := make(map[string]float64, len(legs))
+	for _, leg := range legs {
+		if !leg.Alive || leg.Direct || leg.TransportID == "" || leg.RouteLatencyMS <= 0 {
+			continue
+		}
+		trips[leg.TransportID] = leg.RouteLatencyMS
+		if least := m.uploadTrips[leg.TransportID]; least > 0 {
+			trips[leg.TransportID] = min(least, leg.RouteLatencyMS)
+		}
+	}
+	m.uploadTrips = trips
+}
+
+// uploadTrip is the round trip over the nearest multihop leg in ms, or 0 without one.
+func (m *tunnelMeter) uploadTrip() (ms float64) {
+	for _, trip := range m.uploadTrips {
+		if ms <= 0 || trip < ms {
+			ms = trip
+		}
+	}
+	return ms
 }
 
 // uploading reports whether the stream has sent enough, and got little back.
