@@ -36,8 +36,12 @@ that turn out to be fast.
 - An upload starts on the route of its tunnel that measured fastest for uploads, and a slower route gets
   only what it delivers in the same time. This applies with and without a policy.
 - A download no longer stops for seconds while an upload fills the route that carries its acks.
-- The proxy sends an upload to a site that only got uploads in the last hour over the tunnel that
-  measured fastest for uploads.
+- The proxy sends uploads to a site that only got uploads in the last hour over the tunnel where the
+  last ones were good, and moves them only to one that measured clearly faster.
+- Parallel downloads no longer make the proxy swap an active tunnel for an unmeasured standby. Their share
+  of the line looked slow beside the speed of a single download.
+- The upload speed of a route is measured over whole uploads. It could show 138 MB/s on a 100 Mbit/s
+  line before, and uploads then stayed on a slow route without help from the other one.
 - The proxy client spreads downloads that run at the same time over tunnels that do not share a route.
   A tunnel whose route was slow in whole downloads gets fewer of them, also when it was fast for a moment.
 - Under the adaptive policy a download that runs far slower than its route usually does tries the other

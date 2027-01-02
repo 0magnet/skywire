@@ -144,22 +144,27 @@ after 4 minutes, and that wait doubles up to 16. A tunnel counts on half of a le
 that another tunnel uses. The mux event of both moves is `download_moved`.
 
 The client also measures what each leg delivers to an upload
-(`pkg/router/leg_upload_rate.go`), from the acks. The proxy adds up the legs of a
-tunnel and sends an upload over the best one
-(`pkg/skysocks/tunnel_upload_pick.go`). Nothing tells that a new stream is an
-upload, so this is for targets that got an upload in the last hour and served no
-large download in it. A speed
-counts for 8 minutes, and a leg of unknown speed counts like the best one, so
-that it is tried.
+(`pkg/router/leg_upload_rate.go`). That is the bytes that the peer acked over the time
+from the first byte sent, so acks that come together do not look like a fast leg. The
+newest upload replaces the speed. One that was slow because the leg got little to send
+does not count as slow.
+
+The proxy keeps uploads on the tunnel where the last ones were good, as its connections
+are warm (`pkg/skysocks/tunnel_upload_pick.go`). It moves them when another tunnel
+measured at least 1.25 times faster. A tunnel without a speed of the last 8 minutes gets
+one upload while the best known one is below three quarters of what a long download gets.
+Nothing tells that a new stream is an upload, so this is for targets that got an upload
+in the last hour and served no large download in it.
 
 An upload starts when more than 256 KB were written without a pause of 250 ms
 (`pkg/router/leg_upload_pick.go`). It then takes the leg that measured fastest for
 uploads, of either class, and smaller writes keep the leg of the class. All tunnels of
 a policy session share these speeds for 10 minutes. A leg of unknown speed goes first
-once in 4 minutes, and the known ones help as soon as its window is full. While the
-legs share an upload, a helping leg holds no more than it delivers until the first leg
-is through with its own bytes, or in two round trips. So the end of the upload does not
-wait for it.
+once in 4 minutes, and the known ones help as soon as its window is full. They also help
+at once when the first leg gives less than half of its known speed, and the fastest one
+then takes its place. While the legs share an upload, a helping leg holds no more than it
+delivers until the first leg is through with its own bytes, or in three round trips. So
+the end of the upload does not wait for it.
 
 With a direct transport to the exit each tunnel holds one multihop leg first and
 one direct leg second (`pkg/router/leg_direct.go`). The tunnels may share the
@@ -169,6 +174,11 @@ record of the speeds. A dial with a hop floor above 1 gets no direct leg.
 Downloads are spread by the app (`pkg/skysocks/tunnel_parallel_pick.go`). One
 that starts beside another counts as 4 MiB at half the best peak rate, and
 tunnels whose downloads ride one first transport count as one busy path.
+
+The promoter swaps an active tunnel that is three times slower than the best one
+(`pkg/skysocks/tunnel_line_rate.go`). A tunnel that only carried its share of parallel
+downloads is compared with the shares beside it before an unmeasured standby gets its
+place, and the tunnel that holds the uploads is not given up for one.
 
 The router tells the app what long downloads got from each leg (`download_bps`), and a
 parallel download counts on no more than that. The peak rate alone is not enough, since
