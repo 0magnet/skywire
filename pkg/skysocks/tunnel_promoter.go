@@ -118,6 +118,8 @@ type tunnelCandidate struct {
 	// probe the last speed probe.
 	measured, probe float64
 	steady          bool
+	peer            float64 // the fastest tunnel beside it while it carried, 0 if it ran alone
+	uploadHome      bool    // the uploads go here as the last ones were good
 	streams         int
 	moved           uint64 // bytes the tunnel moved since the previous promoter tick
 	// carrying means an open stream, outstanding work or more than tunnel.promote_quiet_bytes
@@ -188,7 +190,7 @@ func chooseSwap(active, standby []tunnelCandidate) (worst, best *tunnelCandidate
 		return nil, nil, false
 	}
 
-	if worst.productive() {
+	if worst.productive() || worst.uploadHome {
 		// Measured productive, and no standby measurement to beat it with.
 		// Latency is not evidence about throughput, so the tick ends here.
 		return nil, nil, false
@@ -373,6 +375,8 @@ func (c *Client) tunnelCandidates(now time.Time) (active, standby []tunnelCandid
 			line:       m.lineRateBps(now),
 			measured:   m.lineRateBps(now),
 			steady:     m.lineRateSteady(now),
+			peer:       m.lineRatePeer(),
+			uploadHome: s == c.uploadHome && m.uploadWhole.bps > 0 && now.Sub(m.uploadWhole.at) <= uploadTargetKeep,
 			probe:      m.probeBps(now),
 			carrying:   streams > 0 || m.outstandingWork() > 0 || movedOver(moved, setTunnelPromoteQuietBytes()),
 			proven:     gpOK,

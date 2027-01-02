@@ -46,6 +46,10 @@ type lineRate struct {
 	run    int // samples in a row that carried
 	// steadyAt is when a transfer last ran long enough to show the tunnel's speed.
 	steadyAt time.Time
+	// now is the last sample, 0 if it did not carry. peer is what the fastest tunnel beside it got, and
+	// 0 after loneRun samples alone.
+	now, peer float64
+	loneRun   int
 }
 
 // sample folds in the bytes received since the last call.
@@ -54,6 +58,7 @@ func (l *lineRate) sample(now time.Time, rx uint64, idleBps float64) {
 	first := l.lastAt.IsZero()
 	moved := rx - l.lastRx
 	l.lastAt, l.lastRx = now, rx
+	l.now = 0
 	if first || dt <= 0 {
 		return
 	}
@@ -63,7 +68,7 @@ func (l *lineRate) sample(now time.Time, rx uint64, idleBps float64) {
 		return
 	}
 	l.run++
-	l.at = now
+	l.at, l.now = now, bps
 	if l.run >= lineRateRun {
 		l.steadyAt = now
 	}
@@ -75,11 +80,24 @@ func (l *lineRate) sample(now time.Time, rx uint64, idleBps float64) {
 	}
 }
 
-// sampleLineRate is called for every tunnel once per lineRateInterval.
-func (m *tunnelMeter) sampleLineRate(now time.Time) {
+// sampleBeside notes what the fastest tunnel beside this one got, 0 if none carried. Tunnels that
+// carry together share the access line, so a share tells nothing against the speed of a lone one.
+func (l *lineRate) sampleBeside(peer float64) {
+	if peer > 0 {
+		l.peer, l.loneRun = max(peer, l.peer*(1-lineRateAlpha)), 0
+		return
+	}
+	if l.loneRun++; l.loneRun >= lineRateRun {
+		l.peer = 0
+	}
+}
+
+// sampleLineRate is called for every tunnel once per lineRateInterval, and returns the sample.
+func (m *tunnelMeter) sampleLineRate(now time.Time) float64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.line.sample(now, m.rx.Load(), float64(setTunnelPromoteIdleBps()))
+	return m.line.now
 }
 
 // lineRateBps is the estimate in bytes/s, 0 when the tunnel has carried nothing lately.
@@ -99,15 +117,51 @@ func (m *tunnelMeter) lineRateSteady(now time.Time) bool {
 	return m.line.steadyAt.After(m.speed.at) && now.Sub(m.line.steadyAt) <= lineRateFresh
 }
 
-// sampleLineRates samples every live tunnel.
+// sampleLineRates samples every live tunnel, and then compares those that carry.
 func (c *Client) sampleLineRates(now time.Time) {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
+	var carrying []*tunnelMeter
 	for _, s := range c.sessions {
 		if m := c.recvStamp[s]; m != nil && !s.IsClosed() {
-			m.sampleLineRate(now)
+			if m.sampleLineRate(now) > 0 {
+				carrying = append(carrying, m)
+			}
 		}
 	}
+	lineRatesCompare(carrying)
+}
+
+// lineRatesCompare tells each of the tunnels that carry what the fastest other one gets.
+func lineRatesCompare(carrying []*tunnelMeter) {
+	rates := make([]float64, len(carrying))
+	for i, m := range carrying {
+		rates[i] = m.lineRateNow()
+	}
+	for i, m := range carrying {
+		peer := 0.0
+		for j, bps := range rates {
+			if j != i {
+				peer = max(peer, bps)
+			}
+		}
+		m.mu.Lock()
+		m.line.sampleBeside(peer)
+		m.mu.Unlock()
+	}
+}
+
+func (m *tunnelMeter) lineRateNow() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.line.now
+}
+
+// lineRatePeer is what the fastest tunnel beside this one got, 0 if this one ran alone.
+func (m *tunnelMeter) lineRatePeer() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.line.peer
 }
 
 // pickLoneIndex returns the tunnel expected to finish a lone transfer first, or -1 without
@@ -183,12 +237,21 @@ func chooseSlowSwap(active, standby []tunnelCandidate, tryUntried bool) (slow, r
 	switch {
 	case known != nil && known.line*2 >= top:
 		return slow, known
-	case untried != nil:
+	case untried != nil && slow.slowShown(top):
 		return slow, untried
 	case known != nil && known.line >= margin*slow.line:
 		return slow, known
 	}
 	return nil, nil
+}
+
+// slowShown reports whether the tunnel is slow enough to try one that nobody measured. A share of
+// parallel downloads only counts against the shares beside it, and the uploads keep their tunnel.
+func (t tunnelCandidate) slowShown(top float64) bool {
+	if t.peer > 0 {
+		top = min(top, t.peer)
+	}
+	return !t.uploadHome && t.line*lineRateSlowRatio <= top
 }
 
 // pickLoneUpload replaces the tunnel idx by one that is as good for a download and showed a

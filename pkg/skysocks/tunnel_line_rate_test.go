@@ -176,3 +176,43 @@ func TestPickLoneUpload(t *testing.T) {
 	require.Equal(t, 0, pick([]int{0, 0}, []float64{145, 150}, rates, []float64{0, testMB}), "nothing to compare with")
 	require.Equal(t, -1, pickLoneUpload(-1, nil, nil, nil, nil))
 }
+
+// TestSlowSwapOfShare checks a share of parallel downloads is not slow beside the speed of a lone
+// one, so no tunnel makes way for one that nobody measured. A tunnel slower than its peers does.
+func TestSlowSwapOfShare(t *testing.T) {
+	c, meters := parallelSession(t, []float64{134, 143, 150, 160, 170}, make([]float64, 5))
+	c.standby = map[*yamux.Session]bool{c.sessions[4]: true}
+	meters[4].stamp.Store(time.Now().Add(time.Hour).UnixNano())
+	for _, m := range meters {
+		m.line = lineRate{}
+	}
+	now := time.Now().Add(-time.Minute)
+	run := func(seconds int, speeds ...float64) {
+		for range seconds {
+			now = now.Add(time.Second)
+			for i, mbps := range speeds {
+				meters[i].rx.Add(uint64(mbps * testMB))
+			}
+			c.sampleLineRates(now)
+		}
+	}
+	slow := func() *tunnelCandidate {
+		meters[4].rttWin.push(170, now)
+		active, standby := c.tunnelCandidates(now)
+		for i := range active {
+			active[i].carrying = false
+		}
+		require.Len(t, active, 4)
+		require.Len(t, standby, 1)
+		worst, _ := chooseSlowSwap(active, standby, true)
+		return worst
+	}
+	run(1, 0)
+	run(4, 7.9)
+	run(6, 1.1, 0.9, 1.2, 0.95)
+	require.Nil(t, slow(), "each has its share of the line")
+	run(20, 3, 3, 3, 0.2)
+	require.Same(t, c.sessions[3], slow().s)
+	c.uploadHome, meters[3].uploadWhole = c.sessions[3], legUpload{4 * testMB, now}
+	require.Nil(t, slow(), "the uploads are good there")
+}
