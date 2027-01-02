@@ -47,6 +47,7 @@ that turn out to be fast.
 - The proxy client measures how fast each tunnel is with any traffic, HTTPS included. A new
   connection goes to the tunnel that should finish it first. A slow idle tunnel is replaced, at once
   when a spare is known to be at least 1.5 times as fast.
+- A new connection no longer avoids a near tunnel because of pings that waited behind the last transfer.
 - An unused active tunnel is replaced by a nearer standby. The wait before it started over whenever
   two standbys were about equally near.
 - The visor and the proxy client no longer park different tunnels when a mux shape is set.

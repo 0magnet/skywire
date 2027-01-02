@@ -370,6 +370,7 @@ type tunnelMeter struct {
 	line     lineRate    // tunnel_line_rate.go
 	speed    tunnelSpeed // tunnel_speed_probe.go
 	path     tunnelPath  // tunnel_parallel_pick.go
+	pathAt   time.Time   // the last change of path, pings before it took another one
 	// uploadLegs are the transports that an upload can use. Client.sessionsMu guards it.
 	uploadLegs []string
 	loneAt     time.Time // when a lone stream last started here
@@ -404,6 +405,18 @@ func (m *tunnelMeter) minRTT(now time.Time) (ms float64, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ms = m.rttWin.minMs(now)
+	return ms, ms > 0
+}
+
+// rttPick is the round trip that a new stream meets beside streams open ones. Without any, the
+// queue that slowed the pings of the last transfer is gone, so the lowest recent ping counts.
+func (m *tunnelMeter) rttPick(now time.Time, streams int) (ms float64, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ms = m.rttMs
+	if least := m.rttWin.minSince(now, m.pathAt); streams == 0 && least > 0 {
+		ms = min(ms, least)
+	}
 	return ms, ms > 0
 }
 
@@ -1558,7 +1571,7 @@ func (c *Client) pickSessionKind(dir pickDir, kind pickKind) *yamux.Session {
 			if caps[i] > best {
 				best = caps[i]
 			}
-			rtts[i], rttOK[i] = m.rtt()
+			rtts[i], rttOK[i] = m.rttPick(now, counts[i])
 			lines[i], steady[i], probes[i] = m.lineRateBps(now), m.lineRateSteady(now), m.probeBps(now)
 			paths[i], carrying[i] = m.pathCarrying(now, counts[i])
 			uploads[i], _ = m.capacityTx(now)

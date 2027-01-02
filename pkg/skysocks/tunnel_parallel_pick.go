@@ -92,6 +92,9 @@ func (c *Client) applyTunnelPaths(snap proxystatus.Snapshot) {
 			m.mu.Lock()
 			next := tunnelPathNext(m.path, t)
 			c.pathRateSwitch(m, next.transport, now)
+			if m.path.transport != "" && m.path.transport != next.transport {
+				m.pathAt = now
+			}
 			m.path = next
 			m.mu.Unlock()
 		}

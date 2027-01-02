@@ -86,13 +86,18 @@ func (w *tunnelRTTWindow) push(sampleMs float64, now time.Time) {
 // minMs returns the smallest sample in the window, or 0. It evicts nothing so read paths
 // can call it, and a stale entry only makes parking more conservative.
 func (w *tunnelRTTWindow) minMs(now time.Time) float64 {
+	return w.minSince(now, time.Time{})
+}
+
+// minSince is minMs without the samples before since.
+func (w *tunnelRTTWindow) minSince(now, since time.Time) float64 {
 	if w == nil {
 		return 0
 	}
 	cutoff := now.Add(-setTunnelRTTMinWindow())
 	best := 0.0
 	for _, s := range w.s {
-		if s.at.Before(cutoff) {
+		if s.at.Before(cutoff) || s.at.Before(since) {
 			continue
 		}
 		if best == 0 || s.ms < best {

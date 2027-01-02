@@ -180,3 +180,40 @@ func TestPickAnySpreadsConcurrentStreams(t *testing.T) {
 	c.sessions = []*yamux.Session{near}
 	require.Same(t, near, c.pickSessionFor(pickAny), "a single tunnel is picked whatever it carries")
 }
+
+// TestPickAnyForgetsTheQueueOfTheLastTransfer checks a ping that waited behind a transfer does
+// not send the next lone stream to a tunnel that is farther away.
+func TestPickAnyForgetsTheQueueOfTheLastTransfer(t *testing.T) {
+	near, closeNear := newTestSession(t)
+	defer closeNear()
+	far, closeFar := newTestSession(t)
+	defer closeFar()
+
+	mNear, mFar := new(tunnelMeter), new(tunnelMeter)
+	for range 4 {
+		mNear.recordRTT(140 * time.Millisecond)
+		mFar.recordRTT(190 * time.Millisecond)
+	}
+	mNear.recordRTT(900 * time.Millisecond)
+	c := &Client{
+		sessions:  []*yamux.Session{far, near},
+		recvStamp: map[*yamux.Session]*tunnelMeter{near: mNear, far: mFar},
+		closeC:    make(chan struct{}),
+	}
+	require.Same(t, near, c.pickSession(), "the tunnel is idle, so nothing waits in it")
+
+	ms, _ := mNear.rttPick(time.Now(), 1)
+	require.Greater(t, ms, 300.0, "a stream beside another one meets its queue")
+	ms, _ = mNear.rttPick(time.Now().Add(time.Hour), 0)
+	require.Greater(t, ms, 300.0, "old pings say nothing")
+}
+
+// TestRTTPickAfterPathChange checks the pings over the path that a tunnel left do not count.
+func TestRTTPickAfterPathChange(t *testing.T) {
+	m := new(tunnelMeter)
+	m.recordRTT(100 * time.Millisecond)
+	m.pathAt = time.Now()
+	m.recordRTT(200 * time.Millisecond)
+	ms, _ := m.rttPick(time.Now(), 0)
+	require.InDelta(t, 125, ms, 0.1)
+}
